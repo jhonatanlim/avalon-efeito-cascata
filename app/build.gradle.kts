@@ -15,6 +15,11 @@ val keystoreProps = Properties().apply {
     if (keystorePropsFile.exists()) keystorePropsFile.inputStream().use { load(it) }
 }
 
+// Número da compilação. O GitHub Actions passa -PbuildNumber=<nº da execução>, o mesmo número
+// da tag "build-N" da Release. O botão de atualização do jogo compara esse número com o da
+// Release mais recente. Compilando no Android Studio (sem o parâmetro) fica 1.
+val buildNumber = (project.findProperty("buildNumber") as String?)?.toIntOrNull() ?: 1
+
 android {
     namespace = "br.com.jhonatan.avalon"
     compileSdk = 36
@@ -23,11 +28,20 @@ android {
         applicationId = "br.com.jhonatan.avalon"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = buildNumber
+        versionName = "1.0.$buildNumber"
     }
 
     signingConfigs {
+        // Chave FIXA de assinatura (app/avalon-debug.keystore). Sem ela, cada compilação na nuvem
+        // sairia com uma chave aleatória e o Android recusaria instalar uma versão por cima da outra.
+        // É uma chave de uso pessoal (jogo instalado fora da Play Store).
+        getByName("debug") {
+            storeFile = file("avalon-debug.keystore")
+            storePassword = "avalon-cascata"
+            keyAlias = "avalon"
+            keyPassword = "avalon-cascata"
+        }
         if (keystorePropsFile.exists()) {
             create("release") {
                 storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))

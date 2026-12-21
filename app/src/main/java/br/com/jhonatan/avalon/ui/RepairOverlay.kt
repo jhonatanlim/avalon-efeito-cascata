@@ -154,10 +154,26 @@ fun RepairOverlay(vm: GameViewModel, session: RepairSession) {
                 }
             }
 
+            // IMPORTANTE: o estado da sessão (agulha, ponteiro, nó aceso...) são campos comuns do
+            // Kotlin, que o Compose não observa. Com o "strong skipping" (padrão no Kotlin 2.x) um
+            // corpo que recebe só a sessão é PULADO a cada quadro e o desenho congela. Por isso
+            // cada corpo recebe o estado como valores simples, que mudam a cada quadro e forçam
+            // a recomposição e o redesenho.
             when (session.kind) {
-                MinigameKind.CIRCUITOS -> CircuitsBody(session)
-                MinigameKind.PULSO -> PulseBody(session)
-                MinigameKind.PRESSAO -> PressureBody(session)
+                MinigameKind.CIRCUITOS -> CircuitsBody(session, litNode = session.litNode)
+                MinigameKind.PULSO -> PulseBody(
+                    session,
+                    needle = session.needle,
+                    zoneStart = session.zoneStart,
+                    zoneWidth = session.zoneWidth,
+                    hits = session.hits
+                )
+                MinigameKind.PRESSAO -> PressureBody(
+                    session,
+                    pointer = session.pointer,
+                    bandLow = session.bandLow,
+                    bandHigh = session.bandHigh
+                )
             }
 
             when (session.status) {
@@ -184,8 +200,7 @@ fun RepairOverlay(vm: GameViewModel, session: RepairSession) {
 // ---------------------------------------------------------------------- a) sequência de circuitos
 
 @Composable
-private fun CircuitsBody(s: RepairSession) {
-    val playing = s.status == RepairSession.Status.JOGANDO
+private fun CircuitsBody(s: RepairSession, litNode: Int) {
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -195,7 +210,7 @@ private fun CircuitsBody(s: RepairSession) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 for (c in 0 until 2) {
                     val i = r * 2 + c
-                    val lit = s.litNode == i
+                    val lit = litNode == i
                     val col = NODE_COLORS[i]
                     val shape = RoundedCornerShape(18.dp)
                     PressBox(
@@ -203,9 +218,14 @@ private fun CircuitsBody(s: RepairSession) {
                         modifier = Modifier
                             .size(92.dp)
                             .clip(shape)
-                            .background(col.copy(alpha = if (lit) 0.85f else 0.16f))
-                            .border(2.dp, col.copy(alpha = if (lit) 1f else 0.55f), shape),
-                        onPress = { if (playing) s.tapNode(i) },
+                            .background(col.copy(alpha = if (lit) 0.95f else 0.16f))
+                            .border(
+                                if (lit) 4.dp else 2.dp,
+                                if (lit) Color.White else col.copy(alpha = 0.55f),
+                                shape
+                            ),
+                        // tapNode já ignora o toque quando não é a vez do jogador
+                        onPress = { s.tapNode(i) },
                         content = {}
                     )
                 }
@@ -217,7 +237,7 @@ private fun CircuitsBody(s: RepairSession) {
 // ---------------------------------------------------------------------- b) sincronia de pulso
 
 @Composable
-private fun PulseBody(s: RepairSession) {
+private fun PulseBody(s: RepairSession, needle: Float, zoneStart: Float, zoneWidth: Float, hits: Int) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Canvas(modifier = Modifier.fillMaxWidth().height(64.dp)) {
             val w = size.width
@@ -225,11 +245,11 @@ private fun PulseBody(s: RepairSession) {
             drawRoundRect(color = Pal.Cyan.copy(alpha = 0.12f), cornerRadius = CornerRadius(12.dp.toPx()))
             drawRoundRect(
                 color = Pal.Green.copy(alpha = 0.5f),
-                topLeft = Offset(w * s.zoneStart, 0f),
-                size = Size(w * s.zoneWidth, h),
+                topLeft = Offset(w * zoneStart, 0f),
+                size = Size(w * zoneWidth, h),
                 cornerRadius = CornerRadius(8.dp.toPx())
             )
-            val nx = w * s.needle
+            val nx = w * needle
             drawLine(
                 color = Color.White, start = Offset(nx, 0f), end = Offset(nx, h),
                 strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round
@@ -245,7 +265,7 @@ private fun PulseBody(s: RepairSession) {
                         .padding(horizontal = 4.dp)
                         .size(14.dp)
                         .clip(CircleShape)
-                        .background(if (i < s.hits) Pal.Green else Pal.Green.copy(alpha = 0.18f))
+                        .background(if (i < hits) Pal.Green else Pal.Green.copy(alpha = 0.18f))
                 )
             }
         }
@@ -268,7 +288,7 @@ private fun PulseBody(s: RepairSession) {
 // ---------------------------------------------------------------------- c) calibração de pressão
 
 @Composable
-private fun PressureBody(s: RepairSession) {
+private fun PressureBody(s: RepairSession, pointer: Float, bandLow: Float, bandHigh: Float) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -281,10 +301,10 @@ private fun PressureBody(s: RepairSession) {
             // faixa segura (0 embaixo, 1 em cima)
             drawRect(
                 color = Pal.Green.copy(alpha = 0.45f),
-                topLeft = Offset(0f, h * (1f - s.bandHigh)),
-                size = Size(w, h * (s.bandHigh - s.bandLow))
+                topLeft = Offset(0f, h * (1f - bandHigh)),
+                size = Size(w, h * (bandHigh - bandLow))
             )
-            val py = h * (1f - s.pointer)
+            val py = h * (1f - pointer)
             drawLine(
                 color = Color.White, start = Offset(0f, py), end = Offset(w, py),
                 strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round

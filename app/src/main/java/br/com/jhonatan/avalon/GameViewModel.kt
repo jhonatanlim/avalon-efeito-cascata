@@ -26,6 +26,13 @@ import br.com.jhonatan.avalon.model.MinigameKind
 import br.com.jhonatan.avalon.model.Phase
 import br.com.jhonatan.avalon.model.SystemId
 import br.com.jhonatan.avalon.model.clock
+import br.com.jhonatan.avalon.update.UpdateException
+import br.com.jhonatan.avalon.update.UpdateState
+import br.com.jhonatan.avalon.update.Updater
+import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -33,6 +40,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -50,6 +58,18 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     private val store = GameStore(app)
     private val audio = GameAudio(app)
     private val ai = BoardAI(app)
+    private val updater = Updater(app)
+
+    /** Número da compilação instalada e nome da versão (mostrados no menu). */
+    val installedBuild: Int = updater.installedBuild()
+    val versionName: String = updater.installedVersionName()
+
+    /** Estado do botão de atualização do menu. */
+    var update by mutableStateOf<UpdateState>(UpdateState.Idle)
+        private set
+    private var updateJob: Job? = null
+    private var pendingRelease: Updater.Release? = null
+    private var pendingApk: File? = null
 
     /** Mundo da partida em andamento. */
     var world = GameWorld()
@@ -298,6 +318,89 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         repair = if (p == null) null else RepairSession(p.id, p.system, old.kind, p.severity)
     }
 
+    // ------------------------------------------------------------------ atualização do jogo
+
+    /** O botão do menu faz o passo seguinte, conforme o estado: buscar → baixar → instalar. */
+    fun onUpdateButton() {
+        when (update) {
+            is UpdateState.Available -> downloadUpdate()
+            is UpdateState.NeedsPermission, is UpdateState.Installing -> launchInstaller()
+            is UpdateState.Checking, is UpdateState.Downloading -> Unit
+            else -> checkUpdate()
+        }
+    }
+
+    private fun checkUpdate() {
+        if (updateJob?.isActive == true) return
+        update = UpdateState.Checking
+        updateJob = viewModelScope.launch {
+            update = try {
+                val release = withContext(Dispatchers.IO) { updater.fetchLatest() }
+                if (release.build > installedBuild) {
+                    pendingRelease = release
+                    UpdateState.Available(release.build, release.size)
+                } else {
+                    UpdateState.UpToDate(installedBuild)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: UpdateException) {
+                UpdateState.Failed(e.message ?: "Não foi possível verificar a atualização.")
+            } catch (e: IOException) {
+                UpdateState.Failed("Sem conexão com a internet.")
+            } catch (e: Exception) {
+                UpdateState.Failed("Não foi possível verificar a atualização.")
+            }
+        }
+    }
+
+    private fun downloadUpdate() {
+        val release = pendingRelease ?: return
+        if (updateJob?.isActive == true) return
+        update = UpdateState.Downloading(release.build, 0)
+        updateJob = viewModelScope.launch {
+            try {
+                val apk = withContext(Dispatchers.IO) {
+                    updater.download(release) { percent ->
+                        update = UpdateState.Downloading(release.build, percent)
+                    }
+                }
+                pendingApk = apk
+                launchInstaller()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: UpdateException) {
+                update = UpdateState.Failed(e.message ?: "Não consegui baixar a atualização.")
+            } catch (e: IOException) {
+                update = UpdateState.Failed("A conexão caiu durante o download. Tente de novo.")
+            } catch (e: Exception) {
+                update = UpdateState.Failed("Não consegui baixar a atualização.")
+            }
+        }
+    }
+
+    /** Abre o instalador do Android (ou a tela que permite ao Avalon instalar apps). */
+    private fun launchInstaller() {
+        val apk = pendingApk
+        val build = pendingRelease?.build
+        if (apk == null || build == null || !apk.exists()) {
+            update = UpdateState.Failed("O arquivo da atualização não está mais aqui. Busque de novo.")
+            return
+        }
+        val context = getApplication<Application>()
+        try {
+            if (!updater.canInstall()) {
+                update = UpdateState.NeedsPermission(build)
+                context.startActivity(updater.permissionIntent())
+            } else {
+                context.startActivity(updater.installIntent(apk))
+                update = UpdateState.Installing(build)
+            }
+        } catch (e: Exception) {
+            update = UpdateState.Failed("Não consegui abrir o instalador do Android.")
+        }
+    }
+
     // ------------------------------------------------------------------ derrota e recorde
 
     private fun onDefeat() {
@@ -413,6 +516,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         saveNow()
         loop?.cancel()
+        updateJob?.cancel()
         ai.shutdown()
         audio.release()
         super.onCleared()

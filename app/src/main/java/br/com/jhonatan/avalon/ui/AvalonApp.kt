@@ -44,8 +44,11 @@ fun AvalonApp(vm: GameViewModel) {
             when (state.phase) {
                 Phase.MENU -> MenuOverlay(
                     state = state,
+                    versionLabel = "${vm.versionName} · build ${vm.installedBuild}",
+                    update = vm.update,
                     onStart = { vm.startNewGame() },
-                    onContinue = { vm.continueGame() }
+                    onContinue = { vm.continueGame() },
+                    onUpdate = { vm.onUpdateButton() }
                 )
                 Phase.PAUSADO -> PauseOverlay(
                     onResume = { vm.togglePause() },

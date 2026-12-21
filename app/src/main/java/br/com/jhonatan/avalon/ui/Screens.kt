@@ -30,6 +30,7 @@ import br.com.jhonatan.avalon.model.DefeatReason
 import br.com.jhonatan.avalon.model.GameState
 import br.com.jhonatan.avalon.model.clock
 import br.com.jhonatan.avalon.model.pts
+import br.com.jhonatan.avalon.update.UpdateState
 
 /** Painel escuro por cima do jogo; bloqueia os toques no que está embaixo. */
 @Composable
@@ -56,8 +57,46 @@ private fun Scrim(content: @Composable ColumnScope.() -> Unit) {
 
 // ---------------------------------------------------------------------- início
 
+private fun updateLabel(u: UpdateState): String = when (u) {
+    UpdateState.Idle, is UpdateState.UpToDate, is UpdateState.Failed -> "BUSCAR ATUALIZAÇÃO"
+    UpdateState.Checking -> "VERIFICANDO…"
+    is UpdateState.Available -> "BAIXAR E INSTALAR"
+    is UpdateState.Downloading -> "BAIXANDO…"
+    is UpdateState.NeedsPermission -> "INSTALAR"
+    is UpdateState.Installing -> "ABRIR O INSTALADOR"
+}
+
+private fun updateMessage(u: UpdateState): String? = when (u) {
+    UpdateState.Idle -> null
+    UpdateState.Checking -> "Consultando a versão mais recente…"
+    is UpdateState.UpToDate -> "Você está na versão mais recente (build ${u.build})."
+    is UpdateState.Available ->
+        "Nova versão disponível: build ${u.build}" +
+            (if (u.sizeBytes > 0) " (%.1f MB)".format(u.sizeBytes / 1_048_576.0) else "") + "."
+    is UpdateState.Downloading ->
+        if (u.percent >= 0) "Baixando a build ${u.build}… ${u.percent}%" else "Baixando a build ${u.build}…"
+    is UpdateState.NeedsPermission ->
+        "Permita que o Avalon instale apps (tela que o Android abriu), volte aqui e toque em INSTALAR."
+    is UpdateState.Installing -> "Instalador aberto: confirme a instalação. Se nada abriu, toque de novo."
+    is UpdateState.Failed -> u.message
+}
+
+private fun updateColor(u: UpdateState): Color = when (u) {
+    is UpdateState.Available, is UpdateState.NeedsPermission -> Pal.Amber
+    is UpdateState.UpToDate -> Pal.Green
+    is UpdateState.Failed -> Pal.Red
+    else -> Pal.Cyan
+}
+
 @Composable
-fun MenuOverlay(state: GameState, onStart: () -> Unit, onContinue: () -> Unit) {
+fun MenuOverlay(
+    state: GameState,
+    versionLabel: String,
+    update: UpdateState,
+    onStart: () -> Unit,
+    onContinue: () -> Unit,
+    onUpdate: () -> Unit
+) {
     Scrim {
         Text(
             text = "AVALON",
@@ -92,6 +131,22 @@ fun MenuOverlay(state: GameState, onStart: () -> Unit, onContinue: () -> Unit) {
         } else {
             GameButton("INICIAR MISSÃO", Pal.Cyan, Modifier.fillMaxWidth(), filled = true, onClick = onStart)
         }
+
+        // ---- atualização do jogo
+        Spacer(modifier = Modifier.height(8.dp))
+        Mono("VERSÃO $versionLabel", Pal.Muted, 11, Modifier.fillMaxWidth(), spacing = 1.5f, align = TextAlign.Center)
+        val message = updateMessage(update)
+        if (message != null) {
+            Mono(message, updateColor(update), 12, Modifier.fillMaxWidth(), align = TextAlign.Center)
+        }
+        GameButton(
+            text = updateLabel(update),
+            color = updateColor(update),
+            modifier = Modifier.fillMaxWidth(),
+            filled = update is UpdateState.Available || update is UpdateState.NeedsPermission,
+            enabled = update !is UpdateState.Checking && update !is UpdateState.Downloading,
+            onClick = onUpdate
+        )
     }
 }
 

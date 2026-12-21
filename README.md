@@ -7,7 +7,8 @@ destruí-la. Resfrie o reator, deixe o escudo regenerar e consertar os pontos ve
 manutenção (minigames) pelo maior tempo possível. A IA de bordo fala tudo em português (voz do
 Android + registro de eventos).
 
-- 100% offline. Sem login, sem anúncios, sem backend, sem dependência paga.
+- Jogo 100% offline. Sem login, sem anúncios, sem backend, sem dependência paga. A internet só é usada
+  se você tocar em **BUSCAR ATUALIZAÇÃO** no menu.
 - Kotlin + Jetpack Compose. Pacote `br.com.jhonatan.avalon`. minSdk 26 (Android 8.0), compileSdk/targetSdk 36.
 - Retrato, tela cheia, tema espacial escuro.
 
@@ -78,8 +79,9 @@ APK em `app/build/outputs/apk/debug/app-debug.apk`.
 1. Crie um repositório (pode ser **privado**) no GitHub e envie todo o conteúdo desta pasta
    (inclusive `.github/`).
 2. No GitHub: aba **Actions ▸ Compilar APK ▸ Run workflow**. (Também roda sozinho a cada `push` em `main`.)
-3. Quando terminar (uns 3–6 min), abra a execução e baixe o artefato **avalon-debug-apk** (é um
-   `.zip` com o `app-debug.apk` dentro).
+3. Quando terminar (uns 3–6 min), o APK fica na aba **Releases** do repositório
+   (`Avalon-Efeito-Cascata.apk`). Também sai como artefato **avalon-debug-apk** na própria execução.
+   O log do build fica na branch `build-logs` (`build.log`).
 
 ---
 
@@ -116,7 +118,7 @@ com a **sua** chave. Faça uma vez:
 
    APK assinado em `app/build/outputs/apk/release/app-release.apk`.
 
-Sem o `keystore.properties`, o release sai assinado com a chave de debug (instala igual, mas não
+Sem o `keystore.properties`, o release sai assinado com a chave fixa do projeto (`app/avalon-debug.keystore`) (instala igual, mas não
 serve para publicar na Play Store). O `.gitignore` já impede que a chave e as senhas vão para o Git.
 
 ---
@@ -142,6 +144,29 @@ serve para publicar na Play Store). O `.gitignore` já impede que a chave e as s
 **Configurações ▸ Sistema ▸ Idiomas ▸ Saída de texto para voz** e instale os dados de voz
 *Português (Brasil)* do Google. Sem voz o jogo funciona normalmente: a IA continua escrevendo no
 registro de eventos.
+
+---
+
+## 5b. Atualizar o jogo (botão no menu)
+
+No menu inicial há a versão instalada (ex.: `1.0.3 · build 3`) e o botão **BUSCAR ATUALIZAÇÃO**:
+
+1. Toque nele: o jogo consulta a Release mais recente do repositório no GitHub.
+2. Se houver uma build maior que a instalada, aparece **BAIXAR E INSTALAR**. Toque, espere o download.
+3. O Android abre o instalador. Na primeira vez ele pede para **permitir que o Avalon instale apps**:
+   ative, volte ao jogo e toque em **INSTALAR**. Confirme a instalação e pronto (a partida salva e o
+   recorde continuam).
+
+Como funciona por baixo:
+- Cada compilação do GitHub Actions vira uma Release `build-N`, e o `N` é o `versionCode` do app
+  (`-PbuildNumber` no workflow). "N maior que o instalado" = tem versão nova.
+- **O repositório precisa ser público** para o celular poder consultar as Releases sem login.
+  Em repositório privado o botão mostra "Nenhuma versão publicada foi encontrada…".
+- Para uma versão nova sempre poder ser instalada **por cima** da anterior, todas as compilações são
+  assinadas com a mesma chave fixa: `app/avalon-debug.keystore` (uso pessoal, fora da Play Store).
+  Se você instalou uma build **antiga**, de antes dessa chave, desinstale-a uma única vez antes de
+  instalar a nova (o Android recusa trocar a assinatura).
+- O APK baixado é validado pelo próprio Android: só instala se for assinado com a mesma chave.
 
 ---
 

@@ -11,3 +11,5 @@ app/build/
 keystore.properties
 *.jks
 *.keystore
+# exceção: a chave fixa de assinatura das compilações (necessária para atualizar o app por cima)
+!app/avalon-debug.keystore
