@@ -1,0 +1,246 @@
+# Avalon — Efeito Cascata
+
+Jogo de gestão de crise para Android, inspirado na nave Avalon do filme *Passageiros*.
+Você é o engenheiro de bordo: um holograma da nave gira no centro da tela enquanto chuvas de
+meteoros cada vez mais fortes, um aglomerado energético violeta e falhas em cascata tentam
+destruí-la. Resfrie o reator, deixe o escudo regenerar e consertar os pontos vermelhos de
+manutenção (minigames) pelo maior tempo possível. A IA de bordo fala tudo em português (voz do
+Android + registro de eventos).
+
+- 100% offline. Sem login, sem anúncios, sem backend, sem dependência paga.
+- Kotlin + Jetpack Compose. Pacote `br.com.jhonatan.avalon`. minSdk 26 (Android 8.0), compileSdk/targetSdk 36.
+- Retrato, tela cheia, tema espacial escuro.
+
+---
+
+## 1. Como jogar
+
+| O que | Como |
+|---|---|
+| **Holograma** | Gira sozinho. Uma volta completa = uma "rotação" = uma chuva de meteoros (cada uma mais forte: FORÇA 1, 2, 3…). |
+| **Borda do holograma** | Verde (escudo cheio) → amarelo → laranja → vermelho (escudo caindo, mais grossa/brilhante quanto pior). Roxa com vermelho pulsando dentro do aglomerado. |
+| **Legenda de ícones** | Rotação · tempestade (amarela→laranja→vermelha) · escudo (enche pelo nível, trinca quando baixo, seta caindo/regenerando) · aglomerado · reator. |
+| **Barras** | Escudo, Energia e Casco. O calor do reator aparece **só na cor do botão RESFRIAR** (verde→amarelo→laranja→vermelho, pulsando no crítico). |
+| **RESFRIAR** | Um toque ventila o reator (baixa a temperatura), gasta energia e aumenta a demanda futura do escudo. |
+| **Pontos vermelhos** | Tocar abre um minigame (a simulação pausa): sequência de circuitos, sincronia de pulso ou calibração de pressão (reator). Cada um tem tempo limite, contador de erros e "tentar de novo". Falhar piora o sistema; acertar alivia a nave de verdade. O primeiro ponto é a cápsula de hibernação. |
+| **Topo** | Silenciar voz (a IA continua ativa e escrevendo no registro) · pausar · reiniciar (toque duas vezes em até 2,5 s). |
+| **Fim de jogo** | Casco em 0% ou reator crítico por tempo demais. Tem tela de estatísticas, recorde salvo no aparelho e "Jogar de novo". |
+
+---
+
+## 2. Requisitos
+
+- **Android Studio** Narwhal 3 Feature Drop (2025.1.3) ou mais novo. (Ele já traz o JDK 17.)
+- Internet na primeira compilação (o Gradle baixa o Android SDK 36 e as bibliotecas).
+- Um celular com Android 8.0+ (para instalar o APK).
+
+Sem Android Studio? Use o **Caminho C** (GitHub Actions) abaixo.
+
+---
+
+## 3. Gerar o APK
+
+### Caminho A — Android Studio (mais fácil)
+
+1. Descompacte o `.zip` numa pasta qualquer (ex.: `C:\Projetos\AvalonCascata`).
+2. Abra o Android Studio → **File ▸ Open** → escolha a pasta `AvalonCascata` (a que tem o `settings.gradle.kts`).
+3. Espere o **Gradle Sync** terminar (barra de progresso embaixo). Se ele pedir para instalar o
+   *Android SDK Platform 36* ou aceitar licenças, clique em **Install / Accept**.
+4. Menu **Build ▸ Build Bundle(s) / APK(s) ▸ Build APK(s)**.
+5. Quando aparecer "APK(s) generated successfully", clique em **locate**. O arquivo é:
+
+   ```
+   app/build/outputs/apk/debug/app-debug.apk
+   ```
+
+Para rodar direto no celular, sem copiar arquivo: ative a depuração USB (seção 5), conecte o cabo,
+escolha o aparelho na barra superior e clique em **Run ▶**.
+
+### Caminho B — linha de comando (Gradle)
+
+Precisa de **JDK 17** (`java -version`) e do Android SDK. Aponte para o SDK de um destes jeitos:
+
+```bash
+export ANDROID_HOME=$HOME/Android/Sdk          # Linux/macOS
+# ou crie o arquivo local.properties na raiz com:   sdk.dir=/caminho/para/Sdk
+```
+
+Aceite as licenças uma vez (`sdkmanager --licenses`) e compile:
+
+```bash
+./gradlew assembleDebug            # Windows: gradlew.bat assembleDebug
+```
+
+APK em `app/build/outputs/apk/debug/app-debug.apk`.
+
+### Caminho C — GitHub Actions (nada instalado no seu computador)
+
+1. Crie um repositório (pode ser **privado**) no GitHub e envie todo o conteúdo desta pasta
+   (inclusive `.github/`).
+2. No GitHub: aba **Actions ▸ Compilar APK ▸ Run workflow**. (Também roda sozinho a cada `push` em `main`.)
+3. Quando terminar (uns 3–6 min), abra a execução e baixe o artefato **avalon-debug-apk** (é um
+   `.zip` com o `app-debug.apk` dentro).
+
+---
+
+## 4. APK de release assinado
+
+O APK de debug já instala e joga normalmente. O de release é menor (código reduzido) e assinado
+com a **sua** chave. Faça uma vez:
+
+1. Crie a chave (guarde o arquivo `.jks` e as senhas num lugar seguro — se perder, não consegue
+   mais atualizar o app instalado):
+
+   ```bash
+   keytool -genkeypair -v -keystore avalon-release.jks -alias avalon \
+           -keyalg RSA -keysize 2048 -validity 10000
+   ```
+
+   (No Android Studio: **Build ▸ Generate Signed App Bundle / APK ▸ APK ▸ Create new…** faz o mesmo.)
+
+2. Coloque o `avalon-release.jks` na raiz do projeto, copie `keystore.properties.example` para
+   `keystore.properties` e preencha as senhas:
+
+   ```properties
+   storeFile=avalon-release.jks
+   storePassword=SUA_SENHA
+   keyAlias=avalon
+   keyPassword=SUA_SENHA
+   ```
+
+3. Gere:
+
+   ```bash
+   ./gradlew assembleRelease
+   ```
+
+   APK assinado em `app/build/outputs/apk/release/app-release.apk`.
+
+Sem o `keystore.properties`, o release sai assinado com a chave de debug (instala igual, mas não
+serve para publicar na Play Store). O `.gitignore` já impede que a chave e as senhas vão para o Git.
+
+---
+
+## 5. Instalar no celular
+
+**Com cabo (adb)**
+1. No celular: **Configurações ▸ Sobre o telefone** → toque 7 vezes em *Número da versão* →
+   volte e abra **Opções do desenvolvedor ▸ Depuração USB** (ligue).
+2. Conecte o cabo, aceite a autorização no celular e rode:
+   ```bash
+   adb install -r app/build/outputs/apk/debug/app-debug.apk
+   ```
+
+**Sem cabo**
+1. Passe o `.apk` para o celular (Google Drive, e-mail, Telegram, cabo USB como arquivos…).
+2. Abra o arquivo no celular. Se pedir, permita **"Instalar apps desconhecidos"** para o app que
+   você usou para abrir (Arquivos, Chrome, Drive…).
+3. Se o Play Protect avisar "app não verificado", toque em **Instalar mesmo assim** (é um app
+   que você mesmo compilou).
+
+**Voz da IA em português:** o jogo usa a voz do Android. Se não houver voz pt-BR, vá em
+**Configurações ▸ Sistema ▸ Idiomas ▸ Saída de texto para voz** e instale os dados de voz
+*Português (Brasil)* do Google. Sem voz o jogo funciona normalmente: a IA continua escrevendo no
+registro de eventos.
+
+---
+
+## 6. Ajustar a dificuldade
+
+Tudo fica em `app/src/main/java/br/com/jhonatan/avalon/engine/Balance.kt`, com comentários:
+
+| Constante | Efeito |
+|---|---|
+| `ROTATION_SECONDS` | Duração de uma rotação (= intervalo entre chuvas). |
+| `METEORS_BASE`, `METEORS_PER_LEVEL`, `SHOWER_DAMAGE_*` | Quantidade e dano das chuvas, por nível de força. |
+| `DEMAND_BASE`, `DEMAND_STEP`, `DEMAND_CAP`, `DEMAND_TO_DRAIN` | Custo crescente de regenerar o escudo. |
+| `VENT_*` | Quanto o RESFRIAR esfria, custa e a recarga. |
+| `HEAT_*`, `HEAT_CRIT_LIMIT` | Aquecimento do reator e tolerância no crítico. |
+| `CLUSTER_*` | Frequência e força do aglomerado violeta. |
+| `FIRST_POINT_AT`, `MAX_FAILURES` | Quando surge o 1º ponto vermelho e o limite de falhas simultâneas. |
+| `SHOW_TEMPERATURE_BAR` | `true` mostra também uma barra de temperatura em °C (por padrão fica `false`, para o calor aparecer só na cor do botão, como pede o enunciado). |
+
+Em simulações sem interface (jogador "automático"), sem fazer nada a nave cai em ~1m25s; um jogador
+médio dura ~3,5–4 min (FORÇA 7–9); um jogador muito bom chega a ~4,5–6,5 min (FORÇA 10–15).
+
+---
+
+## 7. Estrutura do projeto
+
+```
+AvalonCascata/
+├── settings.gradle.kts · build.gradle.kts · gradle.properties · gradlew(.bat) · gradle/wrapper/
+├── keystore.properties.example      (modelo da assinatura do release)
+├── .github/workflows/build-apk.yml  (compila o APK na nuvem)
+└── app/
+    ├── build.gradle.kts · proguard-rules.pro
+    └── src/main/
+        ├── AndroidManifest.xml
+        ├── res/ (strings, cores, tema, ícone adaptativo)
+        └── java/br/com/jhonatan/avalon/
+            ├── MainActivity.kt          Activity única, tela cheia, pausa ao sair do app
+            ├── GameViewModel.kt         loop do jogo (Choreographer), estado, comandos
+            ├── model/                   Models.kt (estados, eventos, sistemas), Format.kt
+            ├── engine/                  Balance.kt, GameWorld.kt (simulação), RepairSession.kt (minigames)
+            ├── ai/                      Narrator.kt (falas), BoardAI.kt (TextToSpeech + fila de prioridade)
+            ├── audio/GameAudio.kt       sons (ToneGenerator) e vibração
+            ├── data/GameStore.kt        recorde e partida salva (SharedPreferences)
+            └── ui/                      AvalonApp, GameScreen, HologramRenderer, Legend, Icons,
+                                         RepairOverlay (3 minigames), Screens (início/pausa/fim), Widgets, Palette
+```
+
+O motor (`model/` + `engine/`) é Kotlin puro, sem dependência do Android.
+
+---
+
+## 8. Decisões de projeto
+
+- **Jetpack Compose** (em vez de uma Activity só com Canvas): barras, botões, telas e minigames ficam
+  simples e responsivos em Compose; o holograma é um `Canvas` dentro dele, desenhado à mão em
+  2,5D (projeção de linhas, sem biblioteca 3D), com objetos reutilizados para poupar memória.
+- **Loop de jogo:** `Choreographer` dentro de uma corrotina do `viewModelScope`, passos de no
+  máximo 0,05 s. A interface recebe um estado imutável (`StateFlow`) ~15 vezes por segundo; o
+  holograma se redesenha a cada quadro.
+- **Pausa e retorno:** ao sair do app o jogo pausa sozinho e grava a partida; ao voltar, o menu
+  oferece **CONTINUAR MISSÃO**. A rotação de tela não reinicia nada (o estado vive no ViewModel).
+- **Fala da IA:** uma fala por vez, fila por prioridade; alerta crítico corta a fala comum. Os
+  marcos do escudo (100/90/50/10%) falam uma vez por queda e rearmam na recuperação.
+- **Vitória:** não existe "zerar" (a dificuldade sobe sem parar). A "vitória" é anunciada pelos
+  marcos de sobrevivência (a cada 3 min) e pelo aviso de **novo recorde**.
+- **targetSdk 36 (Android 16)**: o Android 17 (API 37) já é estável, mas exige o Android Gradle
+  Plugin 9.x, que não consegui validar no ambiente em que montei o projeto. Para subir:
+  **Tools ▸ AGP Upgrade Assistant** no Android Studio e depois `compileSdk`/`targetSdk` = 37 em
+  `app/build.gradle.kts`. O jogo não usa nenhuma API que mude entre 36 e 37.
+- **Tablets/dobráveis:** no Android 16+, apps com targetSdk 36 podem ignorar o travamento em retrato
+  em telas grandes. O estado é preservado, mas o layout foi pensado para celular em retrato.
+
+---
+
+## 9. Se algo der errado
+
+| Sintoma | Solução |
+|---|---|
+| `SDK location not found` | Crie `local.properties` com `sdk.dir=...` ou defina `ANDROID_HOME` (Android Studio faz isso sozinho). |
+| `Unsupported class file major version` / erro de JDK | Use JDK 17 (Android Studio: **Settings ▸ Build ▸ Gradle ▸ Gradle JDK = jbr-17**). |
+| `Failed to find Platform SDK with path: platforms;android-36` | **Tools ▸ SDK Manager** → instale *Android 16 (API 36)*. |
+| Sync falha por rede/proxy | Tente de novo com internet liberada para `google()` e `mavenCentral()`. |
+| `./gradlew: Permission denied` | `chmod +x gradlew`. |
+| App instala mas não fala | Veja "Voz da IA em português" na seção 5. O registro de eventos continua funcionando. |
+| Quer recomeçar do zero | Menu ▸ **NOVA MISSÃO** (apaga a partida salva; o recorde permanece). |
+
+---
+
+## 10. O que foi e não foi verificado
+
+Este projeto foi escrito num ambiente **sem acesso ao Google Maven/Android SDK**, então o Gradle
+**não foi executado** aqui. O que foi checado:
+
+- motor, modelos e narrador compilados com o `kotlinc` e **simulados** (equilíbrio, salvar/restaurar,
+  minigames com "bots", falas obrigatórias do escudo com o texto exato);
+- o app inteiro passou na checagem de tipos do Kotlin contra o `android.jar` real da API 36
+  (TextToSpeech, ToneGenerator, Vibrator, Choreographer, SharedPreferences…) e contra versões
+  simplificadas (stubs) das APIs do Compose/AndroidX;
+- XMLs (manifesto, ícone, tema) validados.
+
+O que **não** pôde ser provado sem o Gradle: resolução das dependências, empacotamento do APK e o
+visual real nas telas. Se o primeiro build acusar algum erro, é pontual — me mande a mensagem.

@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Nave Avalon em holograma ciano (horizontal, proa à esquerda). Todo o
+     desenho fica dentro da zona segura central de 66x66 do ícone adaptativo. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- escudo defletor na proa -->
+    <path
+        android:strokeColor="#3DFFB0"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M25,42C20,48 20,60 25,66" />
+    <path
+        android:strokeColor="#3DFFB0"
+        android:strokeAlpha="0.6"
+        android:strokeWidth="1.2"
+        android:strokeLineCap="round"
+        android:pathData="M21,38C14,47 14,61 21,70" />
+
+    <!-- espinha dorsal -->
+    <path
+        android:strokeColor="#6FF3FF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:pathData="M30,54L82,54" />
+
+    <!-- esfera de comando -->
+    <path
+        android:strokeColor="#6FF3FF"
+        android:strokeWidth="1.8"
+        android:pathData="M30,54m-6,0a6,6 0 1,0 12,0a6,6 0 1,0 -12,0" />
+
+    <!-- braços da tripla hélice -->
+    <path
+        android:strokeColor="#6FF3FF"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M38,54C46,36 62,36 72,54" />
+    <path
+        android:strokeColor="#6FF3FF"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M38,54C46,72 62,72 72,54" />
+    <path
+        android:strokeColor="#6FF3FF"
+        android:strokeAlpha="0.75"
+        android:strokeWidth="1.4"
+        android:strokeLineCap="round"
+        android:pathData="M40,44C50,52 60,56 70,64" />
+    <path
+        android:strokeColor="#6FF3FF"
+        android:strokeAlpha="0.75"
+        android:strokeWidth="1.4"
+        android:strokeLineCap="round"
+        android:pathData="M40,64C50,56 60,52 70,44" />
+
+    <!-- reator / motor -->
+    <path
+        android:strokeColor="#6FF3FF"
+        android:strokeWidth="1.8"
+        android:pathData="M77,54m-2.6,0a2.6,8 0 1,0 5.2,0a2.6,8 0 1,0 -5.2,0" />
+    <path
+        android:strokeColor="#6FF3FF"
+        android:strokeWidth="1.8"
+        android:pathData="M83,54m-2.2,0a2.2,6 0 1,0 4.4,0a2.2,6 0 1,0 -4.4,0" />
+    <path
+        android:fillColor="#BFFBFF"
+        android:pathData="M77,54m-2,0a2,2 0 1,0 4,0a2,2 0 1,0 -4,0" />
+</vector>
