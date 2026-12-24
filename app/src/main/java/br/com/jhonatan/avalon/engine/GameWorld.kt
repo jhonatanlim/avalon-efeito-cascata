@@ -1,12 +1,17 @@
 package br.com.jhonatan.avalon.engine
 
+import br.com.jhonatan.avalon.model.BatteryId
+import br.com.jhonatan.avalon.model.ChargeAction
+import br.com.jhonatan.avalon.model.CreditReason
 import br.com.jhonatan.avalon.model.DefeatReason
 import br.com.jhonatan.avalon.model.GameEvent
 import br.com.jhonatan.avalon.model.SystemId
+import br.com.jhonatan.avalon.model.UpgradeId
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
@@ -112,6 +117,26 @@ class GameWorld(private val rng: Random = Random.Default) {
     private var lastSpawnAt = -99f
     private var milestoneDone = 0
 
+    // ---------------------------------------------------------------- baterias, créditos e upgrades
+    val batt = FloatArray(BatteryId.values().size) { BatteryId.values()[it].inicial }
+    var battUnlocked = false
+    var economy = false
+    var credits = 0
+    var upgradeBits = 0
+    var bankPrompt = 0f
+    var injetorT = 0f
+    var injetorCd = 0f
+    var quanticoT = 0f
+    var quanticoCd = 0f
+    private var unlockRotation = -1
+    private var capAutoCd = 0f
+    private var droneT = 0f
+    private var sensorWarned = false
+    private var battWarned = false
+    private var plasmaHot = false
+
+    fun has(u: UpgradeId): Boolean = (upgradeBits and u.bit) != 0
+
     /** Fila de eventos para a IA de bordo, o som e a vibração. */
     val events = ArrayList<GameEvent>()
 
@@ -133,6 +158,7 @@ class GameWorld(private val rng: Random = Random.Default) {
         stepEnergy(dt)
         stepHeat(dt)
         stepHull(dt)
+        stepBank(dt)
         stepTimers(dt)
         checkThresholds(dt)
     }
@@ -149,6 +175,8 @@ class GameWorld(private val rng: Random = Random.Default) {
         val full = floor(roll / Balance.TWO_PI).toInt()
         if (full > rotations) {
             rotations = full
+            awardCredits(1, CreditReason.ROTACAO)
+            if (!battUnlocked && rotations >= Balance.BATT_UNLOCK_ROTATION) unlockBank()
             startShower()
         }
     }
@@ -179,7 +207,9 @@ class GameWorld(private val rng: Random = Random.Default) {
         showerActive = true
         spawnedThisShower = false
         regenOpen = false
+        sensorWarned = false
         events.add(GameEvent.ShowerStart(lvl, rotations))
+        if (battUnlocked) drainOnShower(lvl)
     }
 
     private fun stepMeteors(dt: Float) {
@@ -213,18 +243,26 @@ class GameWorld(private val rng: Random = Random.Default) {
     }
 
     private fun resolveImpact(m: Meteor) {
+        // propulsor iônico: um em cada quatro meteoros é desviado sem causar dano
+        if (has(UpgradeId.PROPULSOR) && rng.nextFloat() < Balance.DODGE_CHANCE) return
         var dmg = m.damage
         val esc = sevFactor(SystemId.ESCUDO)
         if (esc > 0f) dmg *= 1f + 0.25f * esc
+        if (has(UpgradeId.ESCUDO_DUPLO)) dmg *= 0.75f
+        if (has(UpgradeId.ESCUDO_PLASMA) && m.size > 1.6f) dmg *= 0.45f
+        dmg *= bankPenalty()
         val absorbed = min(shield, dmg)
         shield -= absorbed
         val leftover = dmg - absorbed
-        val pThrough = if (shield < Balance.THROUGH_BELOW) {
+        var pThrough = if (shield < Balance.THROUGH_BELOW) {
             (Balance.THROUGH_BELOW - shield) / Balance.THROUGH_BELOW * Balance.THROUGH_MAX
         } else 0f
+        if (has(UpgradeId.ESCUDO_PLASMA)) pThrough *= 0.25f
         val through = leftover > 0.01f || rng.nextFloat() < pThrough
         if (through) {
-            hull -= Balance.HULL_PER_METEOR * (1f + 0.1f * showerLevel) * max(0.6f, m.size / 1.5f)
+            var hurt = Balance.HULL_PER_METEOR * (1f + 0.1f * showerLevel) * max(0.6f, m.size / 1.5f)
+            if (has(UpgradeId.CASCO)) hurt *= 0.5f
+            hull -= hurt
             if (!spawnedThisShower && rng.nextFloat() < 0.28f) {
                 val pick = randomSystem(
                     arrayOf(
@@ -277,6 +315,7 @@ class GameWorld(private val rng: Random = Random.Default) {
             val gap = (50f + rng.nextFloat() * 35f) * (1f - 0.03f * showerLevel).coerceAtLeast(0.55f)
             nextClusterAt = elapsed + max(30f, gap)
             events.add(GameEvent.ClusterExit)
+            awardCredits(1, CreditReason.AGLOMERADO)
             if (rng.nextFloat() < 0.6f) {
                 val pick = randomSystem(arrayOf(SystemId.ENERGIA, SystemId.REATOR))
                 if (pick != null) spawnFailure(pick)
@@ -423,9 +462,13 @@ class GameWorld(private val rng: Random = Random.Default) {
             val esc = sevFactor(SystemId.ESCUDO)
             if (esc > 0f) rate /= 1f + 0.6f * esc
             if (shieldBoost > 0f) rate *= 1.6f
-            rate *= 1f - 0.55f * clusterEnv
+            if (has(UpgradeId.ESCUDO_REGEN)) rate *= 1.8f
+            rate *= 1f - (if (has(UpgradeId.MATRIZ)) 0.28f else 0.55f) * clusterEnv
+            rate /= bankPenalty()
             shield = min(100f, shield + rate * dt)
             regenDrain = demand * Balance.DEMAND_TO_DRAIN
+            if (has(UpgradeId.MATRIZ)) regenDrain *= 0.6f
+            if (quanticoT > 0f) regenDrain = 0f
         }
         // tendência do escudo (para a setinha: caindo / regenerando)
         if (elapsed - shieldSampleAt >= 0.5f) {
@@ -454,8 +497,12 @@ class GameWorld(private val rng: Random = Random.Default) {
         val capsule = 0.35f * sevFactor(SystemId.CAPSULAS)
         var regen = Balance.ENERGY_REGEN * (1f - heat / 160f)
         if (failureOf(SystemId.ENERGIA) != null) regen *= 0.45f
+        if (has(UpgradeId.FUSAO)) regen *= 1.25f
+        if (injetorT > 0f) regen *= 2f
         totalDraw = (regenDrain + clusterDrain + capsule) * cascadeMult()
+        if (quanticoT > 0f) totalDraw = 0f
         energy = (energy + (regen - totalDraw) * dt).coerceIn(0f, 100f)
+        if (quanticoT > 0f) energy = 100f
         if (energy <= 0.01f) blackout += dt else blackout = max(0f, blackout - dt)
         if (energy < 3f && !energyWarned) {
             energyWarned = true
@@ -473,8 +520,10 @@ class GameWorld(private val rng: Random = Random.Default) {
         rate += Balance.HEAT_PER_DRAW * totalDraw
         rate += clusterEnv * clusterStrength * Balance.CLUSTER_HEAT
         if (blackout > 0f) rate += 0.25f
+        if (plasmaHot) rate += Balance.PLASMA_HEAT
         if (heatEase > 0f) rate *= 0.55f
-        rate -= Balance.HEAT_PASSIVE_COOL
+        if (has(UpgradeId.DISSIPADOR)) rate *= 0.75f
+        rate -= Balance.HEAT_PASSIVE_COOL * (if (has(UpgradeId.DISSIPADOR)) 1.6f else 1f)
         heat += rate * dt
         if (ventPending > 0f) {
             val d = min(ventPending, Balance.VENT_SPEED * dt)
@@ -491,8 +540,9 @@ class GameWorld(private val rng: Random = Random.Default) {
             events.add(GameEvent.VentDenied)
             return false
         }
+        if (heat >= Balance.VENT_CREDIT_MIN_HEAT) awardCredits(Balance.VENT_CREDITS, CreditReason.VENTILACAO)
         energy -= Balance.VENT_ENERGY_COST
-        ventPending += Balance.VENT_HEAT_DROP
+        ventPending += Balance.VENT_HEAT_DROP + (if (has(UpgradeId.DISSIPADOR)) 8f else 0f)
         ventBonus += Balance.VENT_DEMAND_BONUS
         ventCooldown = Balance.VENT_COOLDOWN
         ventFx = 1f
@@ -507,6 +557,7 @@ class GameWorld(private val rng: Random = Random.Default) {
         loss += 0.05f * sevFactor(SystemId.GRAVIDADE)
         loss += 0.07f * sevFactor(SystemId.SUPORTE_VIDA)
         if (blackout > 6f) loss += 0.35f
+        if (has(UpgradeId.CASCO)) loss *= 0.75f
         hull -= loss * dt
     }
 
@@ -515,6 +566,12 @@ class GameWorld(private val rng: Random = Random.Default) {
         ventCooldown = max(0f, ventCooldown - dt)
         shieldBoost = max(0f, shieldBoost - dt)
         heatEase = max(0f, heatEase - dt)
+        injetorT = max(0f, injetorT - dt)
+        injetorCd = max(0f, injetorCd - dt)
+        quanticoT = max(0f, quanticoT - dt)
+        quanticoCd = max(0f, quanticoCd - dt)
+        capAutoCd = max(0f, capAutoCd - dt)
+        bankPrompt = max(0f, bankPrompt - dt)
         ventBonus = max(0f, ventBonus - Balance.VENT_BONUS_DECAY * dt)
         stepFx(dt)
     }
@@ -592,10 +649,9 @@ class GameWorld(private val rng: Random = Random.Default) {
     }
 
     // ================================================================ consertos
-    fun repairSuccess(id: Int) {
-        val p = pointById(id) ?: return
+    /** Efeito de consertar um ponto, venha de minigame, de drone ou das baterias. */
+    private fun applyFix(p: MaintPoint) {
         failures.remove(p)
-        repairs++
         hull = min(100f, hull + 2f)
         when (p.system) {
             SystemId.REATOR -> {
@@ -611,7 +667,21 @@ class GameWorld(private val rng: Random = Random.Default) {
             SystemId.CAPSULAS -> podRestored[p.pod] = true
             else -> Unit
         }
+    }
+
+    /** O jogador venceu o minigame de reparo. */
+    fun repairSuccess(id: Int) {
+        val p = pointById(id) ?: return
+        applyFix(p)
+        repairs++
+        awardCredits(1, CreditReason.REPARO)
         events.add(GameEvent.RepairDone(p.system, failures.size))
+    }
+
+    private fun worstFailure(): MaintPoint? {
+        var best: MaintPoint? = null
+        for (p in failures) if (best == null || p.severity > best.severity) best = p
+        return best
     }
 
     /** Falhou o minigame: o sistema piora. */
@@ -621,6 +691,264 @@ class GameWorld(private val rng: Random = Random.Default) {
         p.unresolvedFor = 0f
         energy = max(0f, energy - 3f)
         events.add(GameEvent.RepairFailed(p.system))
+    }
+
+    // ================================================================ baterias, créditos e upgrades
+    fun battTotal(): Float {
+        var t = 0f
+        for (v in batt) t += v
+        return t
+    }
+
+    fun battCap(): Float {
+        var t = 0f
+        for (b in BatteryId.values()) t += b.capacidade
+        return t
+    }
+
+    fun battFrac(): Float = battTotal() / battCap()
+
+    /** Carga que dá para gastar (o capacitor fica de fora: ele dispara sozinho). */
+    fun spendable(): Float =
+        batt[BatteryId.ION.ordinal] + batt[BatteryId.SOLAR.ordinal] +
+            batt[BatteryId.PLASMA.ordinal] + batt[BatteryId.QUANTICA.ordinal]
+
+    /** Com o banco quase vazio o escudo perde o reforço: até +15% de dano e regeneração mais lenta. */
+    fun bankPenalty(): Float {
+        if (!battUnlocked) return 1f
+        val f = battFrac()
+        return if (f < Balance.BATT_CRIT_FRAC) 1f + Balance.BATT_CRIT_PENALTY * (Balance.BATT_CRIT_FRAC - f) else 1f
+    }
+
+    private fun spendCharge(n: Float) {
+        var left = n
+        val order = intArrayOf(
+            BatteryId.ION.ordinal, BatteryId.SOLAR.ordinal,
+            BatteryId.PLASMA.ordinal, BatteryId.QUANTICA.ordinal
+        )
+        for (i in order) {
+            if (left <= 0f) break
+            val take = min(batt[i], left)
+            batt[i] -= take
+            left -= take
+        }
+    }
+
+    /** Drena proporcionalmente (plasma, íon, solar, quântica). Devolve quanto saiu de verdade. */
+    private fun drainBank(n: Float): Float {
+        val ids = intArrayOf(
+            BatteryId.PLASMA.ordinal, BatteryId.ION.ordinal,
+            BatteryId.SOLAR.ordinal, BatteryId.QUANTICA.ordinal
+        )
+        var tot = 0f
+        for (i in ids) tot += batt[i]
+        if (tot <= 0f) return 0f
+        val k = min(1f, n / tot)
+        for (i in ids) batt[i] -= batt[i] * k
+        return tot * k
+    }
+
+    private fun unlockBank() {
+        battUnlocked = true
+        unlockRotation = rotations
+        bankPrompt = Balance.BATT_PROMPT_SECONDS + 1f
+        events.add(GameEvent.BatteryUnlocked(credits))
+    }
+
+    private fun drainOnShower(lvl: Int) {
+        economy = false
+        bankPrompt = Balance.BATT_PROMPT_SECONDS
+        if (quanticoT > 0f) return // núcleo quântico ativo: o banco fica intacto
+        var d = Balance.BATT_DRAIN_BASE + lvl * Balance.BATT_DRAIN_STEP
+        if (has(UpgradeId.SENSORES)) d *= 0.8f
+        val lost = drainBank(d.roundToInt().toFloat())
+        events.add(
+            GameEvent.BankDrained(
+                lost.roundToInt(), (battFrac() * 100f).roundToInt(), first = rotations == unlockRotation
+            )
+        )
+    }
+
+    fun awardCredits(n: Int, reason: CreditReason) {
+        credits += n
+        events.add(GameEvent.CreditsAwarded(n, reason, show = battUnlocked))
+    }
+
+    private fun stepBank(dt: Float) {
+        // recarga (a solar só carrega com o céu limpo)
+        var mult = if (economy) Balance.BATT_ECONOMY_MULT else 1f
+        if (has(UpgradeId.FUSAO)) mult *= 1.3f
+        if (injetorT > 0f) mult *= 2f
+        val calm = meteors.isEmpty() && !showerActive
+        var plasmaCharging = false
+        for (b in BatteryId.values()) {
+            val i = b.ordinal
+            if (b == BatteryId.SOLAR && !calm) continue
+            if (batt[i] < b.capacidade) {
+                batt[i] = min(b.capacidade, batt[i] + b.recarga * mult * dt)
+                if (b == BatteryId.PLASMA) plasmaCharging = true
+            }
+        }
+        plasmaHot = battUnlocked && plasmaCharging
+        if (!battUnlocked) return
+
+        // núcleo quântico: escudo reforçado enquanto ativo
+        if (quanticoT > 0f) shield = min(100f, shield + Balance.QUANTICO_REGEN * dt)
+
+        // alerta de banco crítico
+        val f = battFrac()
+        if (f < Balance.BATT_CRIT_FRAC && !battWarned) {
+            battWarned = true
+            events.add(GameEvent.BatteryCritical((f * 100f).roundToInt()))
+        } else if (f > Balance.BATT_CRIT_REARM) {
+            battWarned = false
+        }
+
+        // capacitor de emergência dispara sozinho com o escudo quase caindo
+        if (shield < Balance.CAP_AUTO_SHIELD && capAutoCd <= 0f &&
+            batt[BatteryId.CAPACITOR.ordinal] >= Balance.CAP_AUTO_MIN
+        ) {
+            dischargeCapacitor(auto = true)
+        }
+
+        // drones de reparo
+        if (has(UpgradeId.DRONES) && failures.isNotEmpty()) {
+            droneT += dt
+            if (droneT >= Balance.DRONE_INTERVAL) {
+                droneT = 0f
+                val p = worstFailure()
+                if (p != null) {
+                    applyFix(p)
+                    events.add(GameEvent.DroneRepaired(p.system))
+                }
+            }
+        } else if (!has(UpgradeId.DRONES)) {
+            droneT = 0f
+        }
+
+        // sensores avisam antes da próxima chuva
+        if (has(UpgradeId.SENSORES) && !sensorWarned && !showerActive &&
+            rotationFraction > Balance.SENSOR_WARN_AT
+        ) {
+            sensorWarned = true
+            events.add(GameEvent.SensorWarning(rotations + 1))
+        }
+    }
+
+    private fun dischargeCapacitor(auto: Boolean) {
+        val i = BatteryId.CAPACITOR.ordinal
+        val amt = batt[i]
+        batt[i] = 0f
+        shield = min(100f, shield + amt * Balance.CAP_GAIN)
+        if (auto) capAutoCd = Balance.CAP_AUTO_COOLDOWN
+        events.add(
+            GameEvent.ChargeUsed(if (auto) ChargeAction.CAPACITOR_AUTO else ChargeAction.CAPACITOR_MANUAL, true)
+        )
+    }
+
+    /** Gastar carga das baterias no escudo. */
+    fun spendOnShield(): Boolean {
+        if (over != null || !battUnlocked) return false
+        if (spendable() < Balance.BATT_SPEND_COST) {
+            events.add(GameEvent.ChargeUsed(ChargeAction.ESCUDO, false))
+            return false
+        }
+        spendCharge(Balance.BATT_SPEND_COST)
+        shield = min(100f, shield + Balance.BATT_SHIELD_BONUS)
+        shieldBoost = max(shieldBoost, Balance.BATT_SHIELD_BOOST_SECONDS)
+        ventBonus = max(0f, ventBonus - 1f)
+        bankPrompt = 0f
+        events.add(GameEvent.ChargeUsed(ChargeAction.ESCUDO, true))
+        return true
+    }
+
+    /** Gastar carga no reparo: conserta o pior ponto vermelho sem minigame, ou reforça a nave. */
+    fun spendOnRepair(): Boolean {
+        if (over != null || !battUnlocked) return false
+        if (spendable() < Balance.BATT_SPEND_COST) {
+            events.add(GameEvent.ChargeUsed(ChargeAction.REPARO, false))
+            return false
+        }
+        spendCharge(Balance.BATT_SPEND_COST)
+        bankPrompt = 0f
+        val p = worstFailure()
+        if (p != null) {
+            applyFix(p)
+            events.add(GameEvent.ChargeUsed(ChargeAction.REPARO, true, p.system))
+        } else {
+            hull = min(100f, hull + Balance.BATT_REPAIR_HULL)
+            energy = min(100f, energy + Balance.BATT_REPAIR_ENERGY)
+            events.add(GameEvent.ChargeUsed(ChargeAction.REPARO, true, null))
+        }
+        return true
+    }
+
+    /** Modo economia: as baterias recarregam mais rápido até a próxima chuva. */
+    fun toggleEconomy(): Boolean {
+        if (over != null || !battUnlocked) return false
+        economy = !economy
+        if (economy) bankPrompt = 0f
+        events.add(GameEvent.ChargeUsed(if (economy) ChargeAction.ECONOMIA_ON else ChargeAction.ECONOMIA_OFF, true))
+        return true
+    }
+
+    fun fireCapacitor(): Boolean {
+        if (over != null || !battUnlocked) return false
+        if (batt[BatteryId.CAPACITOR.ordinal] < Balance.CAP_MIN_MANUAL) {
+            events.add(GameEvent.ChargeUsed(ChargeAction.CAPACITOR_MANUAL, false))
+            return false
+        }
+        dischargeCapacitor(auto = false)
+        return true
+    }
+
+    fun useInjetor(): Boolean {
+        if (over != null || !has(UpgradeId.INJETOR)) return false
+        if (injetorT > 0f || injetorCd > 0f) {
+            events.add(GameEvent.ChargeUsed(ChargeAction.INJETOR, false))
+            return false
+        }
+        injetorT = Balance.INJETOR_SECONDS
+        injetorCd = Balance.INJETOR_COOLDOWN
+        energy = min(100f, energy + 12f)
+        heat = min(100f, heat + Balance.INJETOR_HEAT * (if (has(UpgradeId.DISSIPADOR)) 0.5f else 1f))
+        events.add(GameEvent.ChargeUsed(ChargeAction.INJETOR, true))
+        return true
+    }
+
+    fun useQuantico(): Boolean {
+        if (over != null || !has(UpgradeId.NUCLEO_QUANTICO)) return false
+        if (quanticoT > 0f || quanticoCd > 0f) {
+            events.add(GameEvent.ChargeUsed(ChargeAction.QUANTICO, false))
+            return false
+        }
+        quanticoT = Balance.QUANTICO_SECONDS
+        quanticoCd = Balance.QUANTICO_COOLDOWN
+        events.add(GameEvent.ChargeUsed(ChargeAction.QUANTICO, true))
+        return true
+    }
+
+    fun buyUpgrade(id: UpgradeId): Boolean {
+        if (over != null || has(id)) return false
+        if (!battUnlocked) {
+            events.add(GameEvent.UpgradeDenied(id, locked = true))
+            return false
+        }
+        if (credits < id.custo) {
+            events.add(GameEvent.UpgradeDenied(id, locked = false))
+            return false
+        }
+        credits -= id.custo
+        upgradeBits = upgradeBits or id.bit
+        if (id == UpgradeId.FUSAO) energy = min(100f, energy + 8f)
+        events.add(GameEvent.UpgradeBought(id))
+        return true
+    }
+
+    fun upgradesIn(c: br.com.jhonatan.avalon.model.UpgradeCategory): Int {
+        var n = 0
+        for (u in UpgradeId.values()) if (u.categoria == c && has(u)) n++
+        return n
     }
 
     // ================================================================ pontuação
@@ -659,6 +987,18 @@ class GameWorld(private val rng: Random = Random.Default) {
         var bits = 0
         for (i in podRestored.indices) if (podRestored[i]) bits = bits or (1 shl i)
         put("pods", bits)
+        put("unlocked", if (battUnlocked) 1 else 0)
+        put("unlockRot", unlockRotation)
+        put("economy", if (economy) 1 else 0)
+        put("credits", credits)
+        put("upg", upgradeBits)
+        put("batt", batt.joinToString(","))
+        put("injT", injetorT)
+        put("injCd", injetorCd)
+        put("quaT", quanticoT)
+        put("quaCd", quanticoCd)
+        put("capCd", capAutoCd)
+        put("droneT", droneT)
         for (p in failures) put("f", "${p.system.name}|${p.severity}|${p.pod}|${p.unresolvedFor}|${p.id}")
     }
 
@@ -697,6 +1037,22 @@ class GameWorld(private val rng: Random = Random.Default) {
                 w.firstCapsuleDone = n("firstCapsuleDone", 0) == 1
                 w.milestoneDone = n("milestoneDone", 0)
                 w.nextId = n("nextId", 1)
+                w.battUnlocked = n("unlocked", if (w.rotations >= Balance.BATT_UNLOCK_ROTATION) 1 else 0) == 1
+                w.unlockRotation = n("unlockRot", if (w.battUnlocked) w.rotations else -1)
+                w.economy = n("economy", 0) == 1
+                w.credits = n("credits", w.rotations).coerceAtLeast(0)
+                w.upgradeBits = n("upg", 0) and ((1 shl UpgradeId.values().size) - 1)
+                map["batt"]?.split(',')?.forEachIndexed { i, v ->
+                    val b = BatteryId.values().getOrNull(i)
+                    val x = v.toFloatOrNull()
+                    if (b != null && x != null) w.batt[i] = x.coerceIn(0f, b.capacidade)
+                }
+                w.injetorT = f("injT", 0f)
+                w.injetorCd = f("injCd", 0f)
+                w.quanticoT = f("quaT", 0f)
+                w.quanticoCd = f("quaCd", 0f)
+                w.capAutoCd = f("capCd", 0f)
+                w.droneT = f("droneT", 0f)
                 val bits = n("pods", 0)
                 for (i in w.podRestored.indices) w.podRestored[i] = (bits and (1 shl i)) != 0
                 for (line in fails) {

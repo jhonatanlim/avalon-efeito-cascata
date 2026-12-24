@@ -18,12 +18,17 @@ import androidx.compose.ui.unit.dp
 import br.com.jhonatan.avalon.engine.Balance
 import br.com.jhonatan.avalon.model.GameState
 import br.com.jhonatan.avalon.model.SystemId
+import br.com.jhonatan.avalon.model.UpgradeCategory
+import br.com.jhonatan.avalon.model.UpgradeId
+import br.com.jhonatan.avalon.ui.BankIcons.drawBankIcon
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Legenda SÓ COM ÍCONES (sem texto): rotação, tempestade, escudo, aglomerado e reator.
- * Os pontinhos embaixo de cada ícone mostram o nível/intensidade.
+ * Legenda SÓ COM ÍCONES (sem texto): rotação, tempestade, escudo, aglomerado, reator,
+ * baterias e os upgrades de escudo, nave e reator.
+ * Os pontinhos embaixo de cada ícone mostram o nível/intensidade (nos upgrades: quantos dos 4 já estão instalados).
  */
 @Composable
 fun Legend(state: GameState, frame: MutableIntState, modifier: Modifier = Modifier) {
@@ -31,15 +36,15 @@ fun Legend(state: GameState, frame: MutableIntState, modifier: Modifier = Modifi
         if (frame.intValue < 0) return@Canvas // lê o contador: o Canvas se redesenha a cada quadro
         val now = SystemClock.uptimeMillis() / 1000f
         val d = density
-        val slot = size.width / 5f
-        val iconPx = 34f * d
+        val slot = size.width / 8f
+        val iconPx = min(34f * d, slot * 0.8f)
         val top = 2f * d
 
-        fun pips(cxp: Float, lit: Int, color: Color) {
-            val pw = 5f * d
-            val gap = 2f * d
-            var x = cxp - (6 * pw + 5 * gap) / 2f
-            for (i in 0 until 6) {
+        fun pips(cxp: Float, lit: Int, color: Color, total: Int = 6) {
+            val gap = 1.5f * d
+            val pw = min(5f * d, (slot - 6f * d - (total - 1) * gap) / total)
+            var x = cxp - (total * pw + (total - 1) * gap) / 2f
+            for (i in 0 until total) {
                 drawRect(
                     color = color, topLeft = Offset(x, 46f * d), size = Size(pw, 3f * d),
                     alpha = if (i < lit) 1f else 0.16f
@@ -80,7 +85,7 @@ fun Legend(state: GameState, frame: MutableIntState, modifier: Modifier = Modifi
         }
         drawIcon(Icons.Shield, sc, tl, iconPx)
         if (state.shield < 55f) drawIcon(Icons.Crack, Color.White, tl, iconPx, strokeUnits = 1.5f, alpha = 0.9f)
-        val arrowPx = 15f * d
+        val arrowPx = min(15f * d, iconPx * 0.45f)
         val arrowAt = Offset(c2 + iconPx / 2f - 3f * d, 0f)
         if (state.shieldTrend < 0) {
             drawIcon(Icons.ArrowDown, Pal.Red, arrowAt, arrowPx, strokeUnits = 2.6f)
@@ -91,7 +96,7 @@ fun Legend(state: GameState, frame: MutableIntState, modifier: Modifier = Modifi
         }
         // barrinha da demanda (quanto custa regenerar agora)
         val demandFrac = (state.demand / 45f).coerceIn(0f, 1f)
-        val barW = 40f * d
+        val barW = min(40f * d, slot * 0.9f)
         drawRect(Pal.Cyan, Offset(c2 - barW / 2f, 46f * d), Size(barW, 3f * d), alpha = 0.16f)
         drawRect(Pal.ventButton(state.demand * 2.4f), Offset(c2 - barW / 2f, 46f * d), Size(barW * demandFrac, 3f * d))
 
@@ -119,5 +124,42 @@ fun Legend(state: GameState, frame: MutableIntState, modifier: Modifier = Modifi
         val reactorA = if (critical) 0.55f + 0.45f * (0.5f + 0.5f * sin(now * 10f)) else 1f
         drawIcon(Icons.Flame, reactorCol, Offset(c4 - iconPx / 2f, top), iconPx, alpha = reactorA)
         pips(c4, reactorSev, reactorCol)
+
+        // 6) baterias: verde (cheia), amarelo (metade), vermelho piscando (crítica); apagada até a 4ª rotação
+        val c5 = slot * 5.5f
+        val bf = state.battFrac
+        val battCol = if (!state.battUnlocked) Pal.Muted else bankColor(bf)
+        var battA = if (state.battUnlocked) 1f else 0.38f
+        if (state.battUnlocked && bf < 0.25f) battA = 0.35f + 0.65f * (0.5f + 0.5f * sin(now * 9f))
+        if (state.bankPrompt) {
+            val halo = 0.5f + 0.5f * sin(now * 7f)
+            drawCircle(color = battCol, radius = iconPx * (0.62f + 0.08f * halo), center = Offset(c5, top + iconPx / 2f), alpha = 0.12f + 0.16f * halo)
+        }
+        drawBankIcon(BIcon.ION, battCol, Offset(c5 - iconPx / 2f, top), iconPx, alpha = battA)
+        pips(c5, if (state.battUnlocked) (bf * 6f).roundToInt() else 0, battCol)
+
+        // 7-9) upgrades por categoria: pips = quantos dos 4 já estão instalados
+        val cats = arrayOf(
+            Pair(UpgradeCategory.ESCUDO, BIcon.SHIELD_DOUBLE),
+            Pair(UpgradeCategory.NAVE, BIcon.DRONES),
+            Pair(UpgradeCategory.REATOR, BIcon.FUSAO)
+        )
+        for (k in cats.indices) {
+            var n = 0
+            for (u in UpgradeId.values()) {
+                if (u.categoria == cats[k].first && (state.upgradeBits and u.bit) != 0) n++
+            }
+            val cx = slot * (6.5f + k)
+            val col = if (n > 0) Pal.Green else Pal.Muted
+            drawBankIcon(cats[k].second, col, Offset(cx - iconPx / 2f, top), iconPx, alpha = if (n > 0) 1f else 0.5f)
+            pips(cx, n, col, total = 4)
+        }
     }
+}
+
+/** Cor do estado de carga: verde cheia, amarelo na metade, vermelho crítica. */
+fun bankColor(frac: Float): Color = when {
+    frac > 0.55f -> Pal.Green
+    frac > 0.25f -> Pal.Amber
+    else -> Pal.Red
 }

@@ -20,12 +20,54 @@ Android + registro de eventos).
 |---|---|
 | **Holograma** | Gira sozinho. Uma volta completa = uma "rotação" = uma chuva de meteoros (cada uma mais forte: FORÇA 1, 2, 3…). |
 | **Borda do holograma** | Verde (escudo cheio) → amarelo → laranja → vermelho (escudo caindo, mais grossa/brilhante quanto pior). Roxa com vermelho pulsando dentro do aglomerado. |
-| **Legenda de ícones** | Rotação · tempestade (amarela→laranja→vermelha) · escudo (enche pelo nível, trinca quando baixo, seta caindo/regenerando) · aglomerado · reator. |
+| **Legenda de ícones** | Rotação · tempestade (amarela→laranja→vermelha) · escudo (enche pelo nível, trinca quando baixo, seta caindo/regenerando) · aglomerado · reator · **baterias** (verde cheia, amarelo na metade, vermelho piscando) · **upgrades de escudo, nave e reator** (4 pontinhos cada = quantos já instalados). Continua sem texto. |
+| **Baterias e upgrades** | Liberam na **4ª rotação** (veja a seção 1b). |
 | **Barras** | Escudo, Energia e Casco. O calor do reator aparece **só na cor do botão RESFRIAR** (verde→amarelo→laranja→vermelho, pulsando no crítico). |
 | **RESFRIAR** | Um toque ventila o reator (baixa a temperatura), gasta energia e aumenta a demanda futura do escudo. |
 | **Pontos vermelhos** | Tocar abre um minigame (a simulação pausa): sequência de circuitos, sincronia de pulso ou calibração de pressão (reator). Cada um tem tempo limite, contador de erros e "tentar de novo". Falhar piora o sistema; acertar alivia a nave de verdade. O primeiro ponto é a cápsula de hibernação. |
 | **Topo** | Silenciar voz (a IA continua ativa e escrevendo no registro) · pausar · reiniciar (toque duas vezes em até 2,5 s). |
 | **Fim de jogo** | Casco em 0% ou reator crítico por tempo demais. Tem tela de estatísticas, recorde salvo no aparelho e "Jogar de novo". |
+
+---
+
+## 1b. Baterias e upgrades (a partir da 4ª rotação)
+
+**Banco de 5 baterias** (cada uma com seu ícone): íon (recarrega devagar), célula de plasma (rápida, mas esquenta o reator
+enquanto carrega), quântica (carga enorme, recarrega bem devagar), capacitor de emergência (descarrega sozinho no escudo
+quando ele cai abaixo de 18%, ou na mão) e solar (só carrega quando não há meteoros caindo).
+Cor de cada uma: verde (cheia), amarelo (metade), vermelho piscando (crítica). Com o banco quase vazio o escudo perde reforço:
+até +15% de dano e regeneração mais lenta.
+
+**A cada chuva** (a partir da 4ª rotação) o banco é drenado e você escolhe, na faixa abaixo do holograma:
+
+| Botão | O que faz |
+|---|---|
+| **ESCUDO −20** | gasta 20 de carga: devolve 15% de escudo na hora e acelera a regeneração por 12 s |
+| **REPARO −20** | gasta 20 de carga: conserta o pior ponto vermelho sem minigame (ou reforça casco e energia se não houver) |
+| **GUARDAR** | modo economia: as baterias recarregam 60% mais rápido até a próxima chuva |
+| **CAPACITOR** | descarga manual do capacitor no escudo (ele também dispara sozinho) |
+| **INJETOR / NÚCLEO QUÂNTICO** | aparecem depois de comprados; mostram o tempo ativo ou de recarga |
+
+**Créditos de engenharia (◆):** +1 por rotação, +1 por conserto (minigame), +1 por aglomerado atravessado e +3 por ventilar o
+reator **quando ele já está quente** (a partir de 50 de calor — assim não dá para fabricar crédito apertando RESFRIAR sem parar).
+Toque no botão **◆** (chave inglesa) para abrir a **loja de upgrades**; com a loja aberta a nave fica parada.
+
+| Categoria | Upgrade (custo ◆) | Efeito real |
+|---|---|---|
+| Escudo | Escudo duplo (2) | cada meteoro tira 25% menos do escudo |
+| Escudo | Escudo regenerativo (3) | regeneração 1,8× mais rápida |
+| Escudo | Escudo de plasma (4) | meteoro grande causa 45% do dano; quase nada atravessa |
+| Escudo | Matriz de escudo (5) | regeneração gasta 40% menos energia; aglomerado atrapalha menos |
+| Nave | Casco reforçado (2) | o que atravessa machuca metade; desgaste do casco −25% |
+| Nave | Drones de reparo (4) | a cada 20 s conserta o pior ponto vermelho sozinho |
+| Nave | Sensores (2) | avisa antes da chuva; a chuva drena 20% menos das baterias |
+| Nave | Propulsor iônico (3) | 1 em cada 4 meteoros é desviado sem dano |
+| Reator | Núcleo de fusão (3) | +8 de energia na hora, regeneração de energia +25%, baterias +30% |
+| Reator | Dissipador (2) | reator esquenta 25% menos, resfria mais rápido, RESFRIAR rende mais |
+| Reator | Injetor (3) | ativo: 18 s com energia e recarga das baterias em dobro (esquenta o reator); recarga de 58 s |
+| Reator | Núcleo quântico (5) | ativo: 16 s de energia infinita, escudo +4%/s e banco intacto; recarga de 91 s |
+
+Os números ficam em `Balance.kt` (seção "Baterias", "Créditos" e "Upgrades") e em `model/Models.kt` (custos e textos).
 
 ---
 
@@ -187,6 +229,8 @@ Tudo fica em `app/src/main/java/br/com/jhonatan/avalon/engine/Balance.kt`, com c
 
 Em simulações sem interface (jogador "automático"), sem fazer nada a nave cai em ~1m25s; um jogador
 médio dura ~3,5–4 min (FORÇA 7–9); um jogador muito bom chega a ~4,5–6,5 min (FORÇA 10–15).
+Com os 12 upgrades instalados o mesmo jogador médio dura ~2× mais (a dificuldade continua subindo a cada rotação,
+então a partida sempre acaba: o calor do reator cresce a cada nível de chuva).
 
 ---
 
@@ -211,6 +255,8 @@ AvalonCascata/
             ├── audio/GameAudio.kt       sons (ToneGenerator) e vibração
             ├── data/GameStore.kt        recorde e partida salva (SharedPreferences)
             └── ui/                      AvalonApp, GameScreen, HologramRenderer, Legend, Icons,
+                                         BankIcons (19 ícones vetoriais das baterias/upgrades),
+                                         BankUi (faixa de baterias e loja de upgrades),
                                          RepairOverlay (3 minigames), Screens (início/pausa/fim), Widgets, Palette
 ```
 
@@ -260,8 +306,10 @@ O motor (`model/` + `engine/`) é Kotlin puro, sem dependência do Android.
 Este projeto foi escrito num ambiente **sem acesso ao Google Maven/Android SDK**, então o Gradle
 **não foi executado** aqui. O que foi checado:
 
-- motor, modelos e narrador compilados com o `kotlinc` e **simulados** (equilíbrio, salvar/restaurar,
-  minigames com "bots", falas obrigatórias do escudo com o texto exato);
+- motor, modelos e narrador compilados com o `kotlinc` e **simulados** (equilíbrio, salvar/restaurar
+  — inclusive o banco, os créditos e os upgrades —, minigames com "bots", falas obrigatórias do escudo
+  com o texto exato, liberação das baterias exatamente na 4ª rotação e um teste de cada upgrade sozinho
+  contra nenhum upgrade);
 - o app inteiro passou na checagem de tipos do Kotlin contra o `android.jar` real da API 36
   (TextToSpeech, ToneGenerator, Vibrator, Choreographer, SharedPreferences…) e contra versões
   simplificadas (stubs) das APIs do Compose/AndroidX;

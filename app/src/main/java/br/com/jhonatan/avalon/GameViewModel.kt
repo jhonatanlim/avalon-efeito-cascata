@@ -18,8 +18,10 @@ import br.com.jhonatan.avalon.data.GameStore
 import br.com.jhonatan.avalon.engine.Balance
 import br.com.jhonatan.avalon.engine.GameWorld
 import br.com.jhonatan.avalon.engine.RepairSession
+import br.com.jhonatan.avalon.model.ChargeAction
 import br.com.jhonatan.avalon.model.GameEvent
 import br.com.jhonatan.avalon.model.GameState
+import br.com.jhonatan.avalon.model.UpgradeId
 import br.com.jhonatan.avalon.model.LogLine
 import br.com.jhonatan.avalon.model.MaintInfo
 import br.com.jhonatan.avalon.model.MinigameKind
@@ -81,6 +83,10 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Muda a cada quadro: o Canvas lê isto para saber que precisa redesenhar. */
     val frame = mutableIntStateOf(0)
+
+    /** Loja de upgrades aberta: a simulação fica parada enquanto o jogador escolhe. */
+    var shopOpen by mutableStateOf(false)
+        private set
 
     /** Minigame de reparo aberto (null = nenhum). Enquanto houver um, a simulação fica pausada. */
     var repair by mutableStateOf<RepairSession?>(null)
@@ -163,7 +169,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     private fun tick(dt: Float) {
         when (phase) {
             Phase.MENU -> menuRoll += dt * 0.35f
-            Phase.JOGANDO -> if (repair == null) {
+            Phase.JOGANDO -> if (repair == null && !shopOpen) {
                 var left = dt
                 while (left > 0f && world.over == null) {
                     val h = min(left, 0.05f)
@@ -198,6 +204,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         ai.silence()
         world = GameWorld()
         repair = null
+        shopOpen = false
         log.clear()
         newRecord = false
         lastAutosave = 0f
@@ -225,6 +232,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         ai.silence()
         world = restored
         repair = null
+        shopOpen = false
         log.clear()
         newRecord = false
         lastAutosave = world.elapsed
@@ -237,6 +245,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         when (phase) {
             Phase.JOGANDO -> {
                 phase = Phase.PAUSADO
+                shopOpen = false
                 ai.silence()
                 saveNow()
             }
@@ -254,6 +263,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         saveNow()
         ai.silence()
         repair = null
+        shopOpen = false
         hasSave = store.hasSave()
         phase = Phase.MENU
         publish(true)
@@ -278,6 +288,36 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         drainEvents()
         publish(true)
     }
+
+    // ------------------------------------------------------------------ baterias e upgrades
+
+    private fun bankCommand(action: () -> Unit) {
+        if (phase != Phase.JOGANDO || repair != null) return
+        action()
+        drainEvents()
+        publish(true)
+    }
+
+    fun openShop() {
+        if (phase != Phase.JOGANDO || repair != null || !world.battUnlocked) return
+        audio.tap()
+        shopOpen = true
+        saveNow()
+        publish(true)
+    }
+
+    fun closeShop() {
+        shopOpen = false
+        publish(true)
+    }
+
+    fun spendOnShield() = bankCommand { world.spendOnShield() }
+    fun spendOnRepair() = bankCommand { world.spendOnRepair() }
+    fun toggleEconomy() = bankCommand { world.toggleEconomy() }
+    fun fireCapacitor() = bankCommand { world.fireCapacitor() }
+    fun useInjetor() = bankCommand { world.useInjetor() }
+    fun useQuantico() = bankCommand { world.useQuantico() }
+    fun buyUpgrade(id: UpgradeId) = bankCommand { world.buyUpgrade(id) }
 
     // ------------------------------------------------------------------ minigames de reparo
 
@@ -406,6 +446,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     private fun onDefeat() {
         phase = Phase.EXPLODINDO
         repair = null
+        shopOpen = false
         val score = world.score()
         val seconds = world.elapsed.toInt()
         newRecord = score > bestScore
@@ -442,6 +483,13 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
             GameEvent.ReactorCritical, GameEvent.EnergyDepleted, GameEvent.ClusterEnter -> audio.alert()
             is GameEvent.RepairDone -> audio.repairDone()
             is GameEvent.RepairFailed -> audio.repairFailed()
+            is GameEvent.UpgradeBought, is GameEvent.DroneRepaired -> audio.repairDone()
+            is GameEvent.UpgradeDenied -> audio.repairFailed()
+            is GameEvent.BatteryCritical -> audio.alert()
+            is GameEvent.ChargeUsed ->
+                if (!e.ok) audio.repairFailed()
+                else if (e.action == ChargeAction.CAPACITOR_AUTO) audio.alert()
+                else audio.tap()
             GameEvent.VentDenied -> audio.repairFailed()
             GameEvent.VentUsed -> audio.vent()
             else -> Unit
@@ -509,7 +557,20 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
             newRecord = newRecord,
             log = recent,
             muted = muted,
-            defeat = w.over
+            defeat = w.over,
+            battUnlocked = w.battUnlocked,
+            battCharge = w.batt.toList(),
+            battFrac = w.battFrac(),
+            spendable = w.spendable(),
+            bankPrompt = w.bankPrompt > 0f,
+            economy = w.economy,
+            credits = w.credits,
+            upgradeBits = w.upgradeBits,
+            injetorActive = w.injetorT,
+            injetorCooldown = w.injetorCd,
+            quanticoActive = w.quanticoT,
+            quanticoCooldown = w.quanticoCd,
+            capacitorReady = w.batt[br.com.jhonatan.avalon.model.BatteryId.CAPACITOR.ordinal] >= Balance.CAP_MIN_MANUAL
         )
     }
 

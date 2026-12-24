@@ -80,4 +80,40 @@ object Balance {
     const val SCORE_PER_REPAIR = 100
 
     const val MILESTONE_SECONDS = 180f
+
+    // ---- Baterias (liberadas na 4ª rotação)
+    const val BATT_UNLOCK_ROTATION = 4
+    const val BATT_DRAIN_BASE = 10f         // carga drenada por chuva = base + nível * passo
+    const val BATT_DRAIN_STEP = 3f
+    const val BATT_PROMPT_SECONDS = 9f      // janela em que a legenda pulsa e a IA espera a escolha
+    const val BATT_SPEND_COST = 20f         // gastar no escudo ou no reparo
+    const val BATT_SHIELD_BONUS = 15f       // escudo recuperado na hora
+    const val BATT_SHIELD_BOOST_SECONDS = 12f
+    const val BATT_REPAIR_HULL = 8f
+    const val BATT_REPAIR_ENERGY = 8f
+    const val BATT_ECONOMY_MULT = 1.6f
+    const val BATT_CRIT_FRAC = 0.25f
+    const val BATT_CRIT_REARM = 0.42f
+    const val BATT_CRIT_PENALTY = 0.6f      // sem carga, o escudo sofre até +15% de dano
+    const val PLASMA_HEAT = 0.5f            // a célula de plasma esquenta o reator enquanto carrega
+    const val CAP_MIN_MANUAL = 8f
+    const val CAP_AUTO_MIN = 12f
+    const val CAP_AUTO_SHIELD = 18f         // dispara sozinho com o escudo abaixo disto
+    const val CAP_AUTO_COOLDOWN = 20f
+    const val CAP_GAIN = 1.5f               // % de escudo por ponto de carga do capacitor
+
+    // ---- Créditos de engenharia
+    const val VENT_CREDIT_MIN_HEAT = 50f    // só rende crédito ventilar com o reator realmente quente
+    const val VENT_CREDITS = 3
+
+    // ---- Upgrades
+    const val DRONE_INTERVAL = 20f
+    const val SENSOR_WARN_AT = 0.82f
+    const val DODGE_CHANCE = 0.25f
+    const val INJETOR_SECONDS = 18f
+    const val INJETOR_COOLDOWN = 58f
+    const val INJETOR_HEAT = 20f
+    const val QUANTICO_SECONDS = 16f
+    const val QUANTICO_COOLDOWN = 91f
+    const val QUANTICO_REGEN = 4f           // % de escudo por segundo enquanto ativo
 }

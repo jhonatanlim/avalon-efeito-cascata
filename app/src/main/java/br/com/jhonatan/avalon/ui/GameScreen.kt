@@ -71,6 +71,16 @@ fun GameScreen(vm: GameViewModel, state: GameState) {
             StatsRow(state)
             Stage(vm, state, renderer, density, Modifier.weight(1f))
             Legend(state, vm.frame)
+            BankStrip(
+                frame = vm.frame, state = state,
+                onShop = { vm.openShop() },
+                onShield = { vm.spendOnShield() },
+                onRepair = { vm.spendOnRepair() },
+                onEconomy = { vm.toggleEconomy() },
+                onCapacitor = { vm.fireCapacitor() },
+                onInjetor = { vm.useInjetor() },
+                onQuantico = { vm.useQuantico() }
+            )
             Bars(state)
             VentButton(vm, state)
             LogPanel(state)
@@ -336,7 +346,7 @@ private fun LogPanel(state: GameState) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(92.dp)
+            .height(if (state.battUnlocked) 60.dp else 92.dp)
             .clip(shape)
             .background(Color(0x66010A12))
             .border(1.dp, Pal.Cyan.copy(alpha = 0.18f), shape)
@@ -344,7 +354,7 @@ private fun LogPanel(state: GameState) {
             .clipToBounds(),
         verticalArrangement = Arrangement.Bottom
     ) {
-        val lines = state.log.takeLast(4)
+        val lines = state.log.takeLast(if (state.battUnlocked) 3 else 4)
         for (i in lines.indices) {
             val l = lines[i]
             val base = when (l.level) {

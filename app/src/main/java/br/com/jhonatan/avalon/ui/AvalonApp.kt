@@ -22,9 +22,10 @@ fun AvalonApp(vm: GameViewModel) {
     val repair = vm.repair
 
     // Botão voltar: fecha o reparo, pausa o jogo, ou sai do fim de jogo para o menu.
-    BackHandler(enabled = state.phase != Phase.MENU || repair != null) {
+    BackHandler(enabled = state.phase != Phase.MENU || repair != null || vm.shopOpen) {
         when {
             repair != null -> vm.closeRepair()
+            vm.shopOpen -> vm.closeShop()
             state.phase == Phase.FIM -> vm.goToMenu()
             state.phase == Phase.JOGANDO || state.phase == Phase.PAUSADO -> vm.togglePause()
             else -> Unit
@@ -65,6 +66,15 @@ fun AvalonApp(vm: GameViewModel) {
 
             if (repair != null && state.phase == Phase.JOGANDO) {
                 RepairOverlay(vm, repair)
+            }
+
+            if (vm.shopOpen && state.phase == Phase.JOGANDO) {
+                UpgradeShop(
+                    frame = vm.frame,
+                    state = state,
+                    onBuy = { vm.buyUpgrade(it) },
+                    onClose = { vm.closeShop() }
+                )
             }
         }
     }

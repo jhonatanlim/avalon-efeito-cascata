@@ -1,5 +1,7 @@
 package br.com.jhonatan.avalon.ai
 
+import br.com.jhonatan.avalon.model.ChargeAction
+import br.com.jhonatan.avalon.model.CreditReason
 import br.com.jhonatan.avalon.model.DefeatReason
 import br.com.jhonatan.avalon.model.GameEvent
 import kotlin.random.Random
@@ -118,6 +120,111 @@ object Narrator {
             },
             Priority.CRITICAL, 2
         )
+
+        // ---------------------------------------------------------- baterias e upgrades
+        is GameEvent.BatteryUnlocked -> Line(
+            "Quarta rotação. A chuva ficou forte de verdade, então liberei o banco de baterias e os " +
+                "upgrades de escudo, nave e reator. Cada chuva vai drenar as baterias: você escolhe se " +
+                "gasta a carga no escudo, no reparo ou guarda pra próxima rotação. " +
+                "Você tem ${creditos(e.credits)} de engenharia pra instalar upgrades.",
+            Priority.HIGH, 3
+        )
+
+        is GameEvent.BankDrained -> Line(
+            if (e.first) "A chuva drenou ${e.lost} de carga das baterias: restam ${e.percent} por cento."
+            else "A chuva drenou ${e.lost} de carga das baterias: restam ${e.percent} por cento. " +
+                "Escolha: gastar no escudo, no reparo ou guardar pra próxima rotação.",
+            Priority.NORMAL, if (e.percent < 25) 2 else 1, speak = !e.first
+        )
+
+        is GameEvent.BatteryCritical -> Line(
+            "Alerta. Baterias em estado crítico, ${e.percent} por cento de carga. " +
+                "Guardem carga ou a próxima chuva derruba o escudo.",
+            Priority.HIGH, 2
+        )
+
+        is GameEvent.ChargeUsed -> chargeLine(e)
+
+        is GameEvent.CreditsAwarded -> if (!e.show) null else Line(
+            "+${creditos(e.amount)} de engenharia — " + when (e.reason) {
+                CreditReason.ROTACAO -> "rotação completa."
+                CreditReason.REPARO -> "reparo concluído."
+                CreditReason.AGLOMERADO -> "aglomerado atravessado."
+                CreditReason.VENTILACAO -> "reator ventilado."
+            },
+            Priority.NORMAL, 3, speak = false
+        )
+
+        is GameEvent.UpgradeBought -> Line(
+            "Upgrade instalado: ${e.id.nome}. ${e.id.descricao.replaceFirstChar { it.uppercase() }}.",
+            Priority.HIGH, 3
+        )
+
+        is GameEvent.UpgradeDenied -> Line(
+            if (e.locked) "Upgrades liberam na quarta rotação."
+            else "Créditos insuficientes pra ${e.id.nome}. Sobreviva a mais rotações ou conserte pontos vermelhos.",
+            Priority.NORMAL, 1
+        )
+
+        is GameEvent.DroneRepaired -> Line(
+            "O drone de reparo concluiu um conserto sozinho: ${e.system.rotulo}.",
+            Priority.NORMAL, 3
+        )
+
+        is GameEvent.SensorWarning -> Line(
+            "Sensores: chuva de meteoros se aproximando na rotação ${e.rotation}. " +
+                "Preparem o escudo e decidam a carga das baterias.",
+            Priority.HIGH, 1
+        )
+    }
+
+    private fun creditos(n: Int): String = if (n == 1) "1 crédito" else "$n créditos"
+
+    private fun chargeLine(e: GameEvent.ChargeUsed): Line = when (e.action) {
+        ChargeAction.ESCUDO ->
+            if (e.ok) Line("Carga das baterias desviada pro escudo. Regeneração acelerada.", Priority.NORMAL, 3)
+            else Line("Carga insuficiente nas baterias pra reforçar o escudo.", Priority.NORMAL, 1)
+
+        ChargeAction.REPARO ->
+            if (!e.ok) Line("Carga insuficiente nas baterias pra reparar.", Priority.NORMAL, 1)
+            else if (e.system != null) Line(
+                "Carga das baterias usada no reparo: conserto concluído em ${e.system.rotulo}, sem precisar do minigame.",
+                Priority.NORMAL, 3
+            ) else Line(
+                "Nenhum ponto vermelho. Carga das baterias usada pra reforçar o casco e a energia da nave.",
+                Priority.NORMAL, 3
+            )
+
+        ChargeAction.ECONOMIA_ON -> Line(
+            "Guardando a carga pra próxima rotação. Modo economia ligado: as baterias recarregam " +
+                "60 por cento mais rápido até a próxima chuva.",
+            Priority.NORMAL, 3
+        )
+
+        ChargeAction.ECONOMIA_OFF -> Line("Modo economia desligado. Carga liberada pra gastar.", Priority.NORMAL, 0)
+
+        ChargeAction.CAPACITOR_AUTO -> Line(
+            "Escudo quase caindo: o capacitor de emergência descarregou sozinho e segurou a proa.",
+            Priority.HIGH, 3
+        )
+
+        ChargeAction.CAPACITOR_MANUAL ->
+            if (e.ok) Line("Capacitor de emergência disparado na mão: descarga instantânea no escudo.", Priority.NORMAL, 3)
+            else Line("O capacitor ainda não tem carga suficiente.", Priority.NORMAL, 1)
+
+        ChargeAction.INJETOR ->
+            if (e.ok) Line(
+                "Injetor ativado: energia dobrada e baterias carregando o dobro por dezoito segundos. " +
+                    "Atenção, o reator vai esquentar muito.",
+                Priority.HIGH, 1
+            ) else Line("O injetor ainda está recarregando.", Priority.NORMAL, 1)
+
+        ChargeAction.QUANTICO ->
+            if (e.ok) Line(
+                "Núcleo quântico ativado: energia infinita e escudo reforçado por dezesseis segundos. " +
+                    "O banco de baterias fica intacto nesse período.",
+                Priority.HIGH, 3
+            ) else Line("O núcleo quântico ainda está recarregando.", Priority.NORMAL, 1)
     }
 
     private fun pick(rng: Random, vararg options: String): String = options[rng.nextInt(options.size)]
