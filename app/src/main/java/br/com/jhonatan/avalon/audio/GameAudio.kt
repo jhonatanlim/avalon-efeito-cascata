@@ -36,12 +36,35 @@ class GameAudio(context: Context) {
     private var lastImpact = 0L
     private var lastAlert = 0L
 
-    fun impact(strong: Boolean) {
+    /** true = nenhum som (os bips). A vibração continua: ela é tato, não som. */
+    @Volatile var silent = false
+
+    /**
+     * Impacto de meteoro: a vibração é proporcional ao tamanho. O bip só toca se o sintetizador
+     * (que já faz o estrondo) não estiver disponível.
+     */
+    fun impact(strong: Boolean, synthCovers: Boolean) {
         val now = SystemClock.uptimeMillis()
-        if (now - lastImpact < 220L) return
+        if (now - lastImpact < (if (strong) 110L else 150L)) return
         lastImpact = now
-        beep(ToneGenerator.TONE_SUP_PIP, if (strong) 90 else 45)
-        if (strong) buzz(35)
+        if (!synthCovers) beep(ToneGenerator.TONE_SUP_PIP, if (strong) 90 else 45)
+        buzz(if (strong) 48L else 14L, if (strong) 230 else 70)
+    }
+
+    /** "Tum-tum" do coração da nave: escudo em estado crítico. */
+    fun heartbeat() {
+        try {
+            vibrator?.vibrate(
+                VibrationEffect.createWaveform(longArrayOf(0, 45, 95, 38), intArrayOf(0, 210, 0, 140), -1)
+            )
+        } catch (e: Exception) {
+            // sem vibração, sem problema
+        }
+    }
+
+    /** Trepidação do reator crítico; [level] vai de 0 a 1. */
+    fun rumble(level: Float) {
+        buzz(55L, (70 + 130 * level.coerceIn(0f, 1f)).toInt())
     }
 
     fun alert() {
@@ -66,6 +89,7 @@ class GameAudio(context: Context) {
     }
 
     private fun beep(type: Int, ms: Int) {
+        if (silent) return
         try {
             tone?.startTone(type, ms)
         } catch (e: RuntimeException) {
@@ -73,9 +97,9 @@ class GameAudio(context: Context) {
         }
     }
 
-    private fun buzz(ms: Long) {
+    private fun buzz(ms: Long, amplitude: Int = VibrationEffect.DEFAULT_AMPLITUDE) {
         try {
-            vibrator?.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+            vibrator?.vibrate(VibrationEffect.createOneShot(ms, amplitude))
         } catch (e: Exception) {
             // sem vibração, sem problema
         }

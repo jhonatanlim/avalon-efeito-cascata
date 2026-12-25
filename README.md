@@ -71,6 +71,34 @@ Os números ficam em `Balance.kt` (seção "Baterias", "Créditos" e "Upgrades")
 
 ---
 
+## 1c. Som, tato e efeitos de tela (imersão)
+
+Tudo é gerado por código (nada de arquivos de áudio ou imagem) e o jogo continua 100% offline.
+
+**Som** (`audio/SynthCore.kt` gera as ondas; `audio/AmbientAudio.kt` toca com `AudioTrack`):
+
+| Camada | Quando |
+|---|---|
+| Zumbido do reator | sempre; **sobe de tom com o calor** (48 → 80 Hz), fica instável perto do crítico e **cai de tom** quando a energia acaba |
+| Trilha adaptativa | quase silêncio no começo; entram, conforme a **tensão** (força da chuva, escudo, calor, casco): pad → pulso grave → arpejo → sirene dissonante |
+| Chuva de meteoros | chiado grave enquanto a chuva cai; **estrondo** em cada impacto (grande × pequeno) |
+| Aglomerado violeta | drone estranho que oscila |
+| Alarmes | "bip-bop" com escudo ≤ 10% ou casco < 25%; sirene com o reator crítico |
+| Batimento | "tum-tum" com o escudo em estado crítico (acompanha a vibração) |
+
+O som ambiente só toca durante a partida; ao pausar, sair do app ou abrir o menu ele para. O botão de silenciar (alto-falante)
+agora cala **todos os sons** do jogo e a voz da IA; a vibração continua (é tato).
+
+**Tato** (vibração): cada impacto vibra proporcional ao tamanho do meteoro; **batimento** (tum-tum, mais rápido quanto menor o
+escudo) abaixo de 10%; **trepidação** do reator crítico.
+
+**Tela:** tremor do palco em cada impacto (e leve trepidação com o reator crítico); **alerta vermelho** pulsando nas bordas
+(escudo ≤ 10%, reator crítico ou casco < 25%); **vidro trincado** a partir de 40% de casco (mais rachaduras quanto pior,
+e elas somem se você consertar); **blecaute** com a tela escurecendo e interferência quando a energia chega perto de zero.
+Os pulsos são lentos (cerca de 1,2 por segundo) e nunca vão de apagado a cheio de uma vez.
+
+---
+
 ## 2. Requisitos
 
 - **Android Studio** Narwhal 3 Feature Drop (2025.1.3) ou mais novo. (Ele já traz o JDK 17.)
@@ -252,11 +280,13 @@ AvalonCascata/
             ├── model/                   Models.kt (estados, eventos, sistemas), Format.kt
             ├── engine/                  Balance.kt, GameWorld.kt (simulação), RepairSession.kt (minigames)
             ├── ai/                      Narrator.kt (falas), BoardAI.kt (TextToSpeech + fila de prioridade)
-            ├── audio/GameAudio.kt       sons (ToneGenerator) e vibração
+            ├── audio/                   GameAudio.kt (bips e vibração), SynthCore.kt (sintetizador procedural,
+            │                            Kotlin puro), AmbientAudio.kt (toca o sintetizador com AudioTrack)
             ├── data/GameStore.kt        recorde e partida salva (SharedPreferences)
             └── ui/                      AvalonApp, GameScreen, HologramRenderer, Legend, Icons,
                                          BankIcons (19 ícones vetoriais das baterias/upgrades),
                                          BankUi (faixa de baterias e loja de upgrades),
+                                         ScreenFx (alerta vermelho, vidro trincado, blecaute),
                                          RepairOverlay (3 minigames), Screens (início/pausa/fim), Widgets, Palette
 ```
 
@@ -310,6 +340,10 @@ Este projeto foi escrito num ambiente **sem acesso ao Google Maven/Android SDK**
   — inclusive o banco, os créditos e os upgrades —, minigames com "bots", falas obrigatórias do escudo
   com o texto exato, liberação das baterias exatamente na 4ª rotação e um teste de cada upgrade sozinho
   contra nenhum upgrade);
+- o sintetizador de som foi **renderizado offline** e medido: sem valores inválidos nem cortes, zumbido em 48 Hz
+  (frio) e 80 Hz (quente), queda de tom sem energia, impacto e alarme com energia no tom certo, silenciar sem estalo,
+  trilha mais forte com mais tensão, ~100× mais rápido que o tempo real. **Como soa de verdade no alto-falante do
+  celular só dá para saber ouvindo**;
 - o app inteiro passou na checagem de tipos do Kotlin contra o `android.jar` real da API 36
   (TextToSpeech, ToneGenerator, Vibrator, Choreographer, SharedPreferences…) e contra versões
   simplificadas (stubs) das APIs do Compose/AndroidX;

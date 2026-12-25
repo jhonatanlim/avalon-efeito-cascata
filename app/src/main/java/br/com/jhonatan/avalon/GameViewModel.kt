@@ -13,6 +13,7 @@ import br.com.jhonatan.avalon.ai.BoardAI
 import br.com.jhonatan.avalon.ai.Line
 import br.com.jhonatan.avalon.ai.Narrator
 import br.com.jhonatan.avalon.ai.Priority
+import br.com.jhonatan.avalon.audio.AmbientAudio
 import br.com.jhonatan.avalon.audio.GameAudio
 import br.com.jhonatan.avalon.data.GameStore
 import br.com.jhonatan.avalon.engine.Balance
@@ -44,6 +45,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
+import kotlin.math.exp
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -103,6 +105,17 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     private var newRecord = false
     private var repairCounter = 0
 
+    // ---- imersão: som ambiente, tremor de tela e vibração
+    private val ambient = AmbientAudio()
+    private var ambientOn = false
+    private var heartT = 0f
+    private var rumbleT = 0f
+    private var shake = 0f
+    private var shakeFloor = 0f
+
+    /** Intensidade do tremor de tela agora (0 a 1). Lida a cada quadro pela interface. */
+    fun shakeLevel(): Float = if (shake > shakeFloor) shake else shakeFloor
+
     private val log = ArrayList<LogLine>()
     private var logId = 0L
     private var lastPublish = 0L
@@ -116,6 +129,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         muted = store.muted
         hasSave = store.hasSave()
         ai.voiceEnabled = !muted
+        audio.silent = muted
         publish(true)
         startLoop()
     }
@@ -138,6 +152,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onAppPause() {
         if (phase == Phase.JOGANDO) phase = Phase.PAUSADO
+        syncAmbient()
         ai.silence()
         saveNow()
         loop?.cancel()
@@ -167,6 +182,13 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     // ------------------------------------------------------------------ passo do jogo
 
     private fun tick(dt: Float) {
+        val simRunning = phase == Phase.JOGANDO && repair == null && !shopOpen
+        if (!simRunning) shakeFloor = 0f
+        shake = when (phase) {
+            Phase.EXPLODINDO -> (1f - world.boom).coerceIn(0f, 1f) * 0.9f
+            Phase.JOGANDO -> shake * exp(-dt * 6f)
+            else -> 0f
+        }
         when (phase) {
             Phase.MENU -> menuRoll += dt * 0.35f
             Phase.JOGANDO -> if (repair == null && !shopOpen) {
@@ -177,6 +199,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
                     left -= h
                 }
                 drainEvents()
+                immersion(dt)
                 if (world.over != null) {
                     onDefeat()
                 } else if (world.elapsed - lastAutosave > 10f) {
@@ -193,8 +216,85 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
             }
             Phase.PAUSADO, Phase.FIM -> Unit
         }
+        feedAmbient()
         frame.intValue = frame.intValue + 1
         publish(false)
+    }
+
+    // ------------------------------------------------------------------ imersão (som, tato, tremor)
+
+    private fun addShake(amount: Float) {
+        shake = min(1f, shake + amount)
+    }
+
+    /** Liga o som ambiente só enquanto a partida está rolando (e não está no mudo). */
+    private fun syncAmbient() {
+        val want = !muted && (phase == Phase.JOGANDO || phase == Phase.EXPLODINDO)
+        if (want != ambientOn) {
+            ambientOn = want
+            ambient.setActive(want)
+        }
+    }
+
+    /** Batimento do coração com o escudo crítico e trepidação do reator crítico (tato + som). */
+    private fun immersion(dt: Float) {
+        val w = world
+        shakeFloor = if (w.heat >= Balance.HEAT_CRIT) 0.14f else 0f
+        if (w.shield <= 10f) {
+            heartT -= dt
+            if (heartT <= 0f) {
+                heartT = 0.55f + 0.35f * (w.shield / 10f)
+                audio.heartbeat()
+                ambient.heartbeat()
+            }
+        } else {
+            heartT = 0f
+        }
+        if (w.heat >= Balance.HEAT_CRIT) {
+            rumbleT -= dt
+            if (rumbleT <= 0f) {
+                rumbleT = 0.34f
+                audio.rumble(((w.heat - Balance.HEAT_CRIT) / (100f - Balance.HEAT_CRIT)).coerceIn(0f, 1f))
+            }
+        } else {
+            rumbleT = 0f
+        }
+    }
+
+    /** Passa o estado do jogo para o sintetizador (tensão da trilha, alarmes, calor, energia). */
+    private fun feedAmbient() {
+        syncAmbient()
+        if (!ambientOn) return
+        val a = ambient.params
+        val w = world
+        a.duck = if (repair != null || shopOpen) 0.45f else 1f
+        if (phase == Phase.EXPLODINDO) {
+            // a nave "morre": zumbido cai de tom, sem alarme, e tudo some com a explosão
+            a.master = (1f - w.boom).coerceIn(0f, 1f)
+            a.alarm = 0
+            a.energy = 0f
+            a.storm = false
+            a.cluster = 0f
+            a.tension = 1f
+            return
+        }
+        a.master = 1f
+        a.heat = w.heat
+        a.energy = w.energy / 100f
+        a.storm = w.showerActive
+        a.cluster = w.clusterEnv
+        a.alarm = when {
+            w.heat >= Balance.HEAT_CRIT -> 2
+            w.shield <= 10f || w.hull < 25f -> 1
+            else -> 0
+        }
+        var t = 0.15f + 0.045f * min(w.showerLevel, 8)
+        t += (1f - w.shield / 100f) * 0.35f
+        t += ((w.heat - 50f) / 50f).coerceIn(0f, 1f) * 0.25f
+        t += (1f - w.hull / 100f) * 0.2f
+        if (w.showerActive) t += 0.12f
+        t += w.clusterEnv * 0.15f
+        a.tension = t.coerceIn(0f, 1f)
     }
 
     // ------------------------------------------------------------------ comandos da interface
@@ -273,9 +373,11 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         muted = !muted
         store.muted = muted
         ai.voiceEnabled = !muted
+        audio.silent = muted
+        syncAmbient()
         addLog(
-            if (muted) "Voz silenciada. A IA continua ativa e escrevendo aqui no registro."
-            else "Voz da IA reativada.",
+            if (muted) "Som e voz silenciados. A IA continua ativa e escrevendo aqui no registro."
+            else "Som e voz da IA reativados.",
             0
         )
         publish(true)
@@ -456,6 +558,8 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         store.clearSave()
         hasSave = false
         audio.boom()
+        shake = 1f
+        repeat(3) { ambient.impact(true) }
         if (newRecord) {
             say(Line("Novo recorde de sobrevivência: ${score} pontos!", Priority.NORMAL, 3))
         }
@@ -478,9 +582,17 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun sfx(e: GameEvent) {
         when (e) {
-            is GameEvent.Impact -> audio.impact(e.strong)
+            is GameEvent.Impact -> {
+                audio.impact(e.strong, synthCovers = ambientOn && ambient.available)
+                ambient.impact(e.strong)
+                addShake(if (e.strong) 0.55f else 0.14f)
+            }
             is GameEvent.ShieldMark -> if (e.percent == 10) audio.alert()
-            GameEvent.ReactorCritical, GameEvent.EnergyDepleted, GameEvent.ClusterEnter -> audio.alert()
+            GameEvent.ClusterEnter -> {
+                audio.alert()
+                addShake(0.4f)
+            }
+            GameEvent.ReactorCritical, GameEvent.EnergyDepleted -> audio.alert()
             is GameEvent.RepairDone -> audio.repairDone()
             is GameEvent.RepairFailed -> audio.repairFailed()
             is GameEvent.UpgradeBought, is GameEvent.DroneRepaired -> audio.repairDone()
@@ -579,6 +691,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         loop?.cancel()
         updateJob?.cancel()
         ai.shutdown()
+        ambient.release()
         audio.release()
         super.onCleared()
     }

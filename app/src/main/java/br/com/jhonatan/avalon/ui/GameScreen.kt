@@ -36,6 +36,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -85,6 +86,8 @@ fun GameScreen(vm: GameViewModel, state: GameState) {
             VentButton(vm, state)
             LogPanel(state)
         }
+        // vidro trincado, alerta vermelho e blecaute por cima de tudo (sem captar toques)
+        ScreenFx(vm.frame, state)
     }
 }
 
@@ -153,7 +156,24 @@ private fun Stage(
     modifier: Modifier
 ) {
     val shape = RoundedCornerShape(16.dp)
-    Box(modifier = modifier.fillMaxWidth().clip(shape).background(Color(0x99020D18))) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                // lê o contador de quadros: o tremor é recalculado a cada quadro sem recompor a tela
+                val f = vm.frame.intValue
+                val dark = blackoutLevel(state.energy)
+                val amp = maxOf(vm.shakeLevel(), 0.22f * dark) * 5f * density
+                if (amp > 0f) {
+                    // com o blecaute a imagem "treme" em degraus (cerca de 9 por segundo), não a cada quadro
+                    val seed = if (vm.shakeLevel() > 0.22f * dark) f else (SystemClock.uptimeMillis() / 110L).toInt()
+                    translationX = noise1(seed) * amp
+                    translationY = noise1(seed + 977) * amp
+                }
+            }
+            .clip(shape)
+            .background(Color(0x99020D18))
+    ) {
         // o holograma (e os toques nos pontos vermelhos)
         Canvas(
             modifier = Modifier
