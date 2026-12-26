@@ -80,6 +80,7 @@ class GameWorld(private val rng: Random = Random.Default) {
     private var demandSample = Balance.DEMAND_BASE
     private var demandSampleAt = 0f
     private val markArmed = booleanArrayOf(true, true, true) // 90, 50, 10
+    private val riseArmed = booleanArrayOf(false, false, false) // arma ao CAIR abaixo do marco; dispara ao voltar a subir
     private var mark100Armed = false
     private var prevShield = 100f
 
@@ -636,14 +637,27 @@ class GameWorld(private val rng: Random = Random.Default) {
         for (i in marks.indices) {
             if (markArmed[i] && prevShield > marks[i] && s <= marks[i]) {
                 markArmed[i] = false
+                riseArmed[i] = true // depois dessa queda, a volta também é anunciada
                 lowest = marks[i] // o loop vai de 90 a 10: o último cruzado é o menor
+            }
+        }
+        // subida: o escudo voltou a passar de um marco (com folga de 4 pontos, para não ficar alternando)
+        var highestUp = -1
+        for (i in marks.indices) {
+            if (riseArmed[i] && prevShield < marks[i] + 4f && s >= marks[i] + 4f) {
+                riseArmed[i] = false
+                if (highestUp < 0) highestUp = marks[i] // o loop vai de 90 a 10: o primeiro é o maior
             }
         }
         if (lowest > 0) {
             events.add(GameEvent.ShieldMark(lowest, falling = true))
         } else if (mark100Armed && s >= 99.9f) {
+            // voltou a 100%: basta "cem por cento" (não precisa dizer "noventa, subindo" antes)
             mark100Armed = false
+            for (i in riseArmed.indices) riseArmed[i] = false
             events.add(GameEvent.ShieldMark(100, falling = false))
+        } else if (highestUp > 0) {
+            events.add(GameEvent.ShieldMark(highestUp, falling = false))
         }
         prevShield = s
     }

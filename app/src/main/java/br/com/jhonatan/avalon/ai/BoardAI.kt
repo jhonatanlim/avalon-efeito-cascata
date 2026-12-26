@@ -27,7 +27,9 @@ class BoardAI(context: Context) {
         val id: String,
         val text: String,
         val priority: Priority,
-        val expiresAt: Long
+        val expiresAt: Long,
+        val group: String?,
+        val stale: (() -> Boolean)?
     )
 
     private val app = context.applicationContext
@@ -96,7 +98,14 @@ class BoardAI(context: Context) {
     }
 
     /** Fala [text]. Se a voz estiver silenciada ou indisponível, não faz nada. */
-    fun speak(text: String, priority: Priority) {
+    fun speak(
+        text: String,
+        priority: Priority,
+        group: String? = null,
+        ttlMs: Long = 0L,
+        interrupt: Boolean = false,
+        stale: (() -> Boolean)? = null
+    ) {
         if (!voiceEnabled || !voiceAvailable) return
         val now = SystemClock.uptimeMillis()
         // Se a fala atual travou (motor de voz bugado), libera depois de 12 s.
@@ -104,8 +113,10 @@ class BoardAI(context: Context) {
         // Muita fila de fala comum: descarta a nova (as importantes nunca são descartadas).
         if (priority == Priority.NORMAL && queue.size >= 4) return
 
-        val ttl = if (priority == Priority.NORMAL) 7_000L else 20_000L
-        val item = Item("avalon-${counter++}", text, priority, now + ttl)
+        val ttl = if (ttlMs > 0L) ttlMs else if (priority == Priority.NORMAL) 7_000L else 20_000L
+        // uma fala nova do mesmo grupo substitui a que ainda esperava (ex.: o escudo mudou de novo)
+        if (group != null) queue.removeAll { it.group == group }
+        val item = Item("avalon-${counter++}", text, priority, now + ttl, group, stale)
 
         // Insere depois do último item de prioridade igual ou maior (fila estável por prioridade).
         var at = queue.size
@@ -114,7 +125,7 @@ class BoardAI(context: Context) {
 
         // Alerta crítico interrompe a fala comum: o QUEUE_FLUSH do próximo speak() corta a atual.
         val cur = current
-        if (priority == Priority.CRITICAL && cur != null && cur.priority != Priority.CRITICAL) {
+        if ((priority == Priority.CRITICAL || interrupt) && cur != null && cur.priority != Priority.CRITICAL) {
             current = null
         }
         pump()
@@ -127,6 +138,7 @@ class BoardAI(context: Context) {
         while (queue.isNotEmpty()) {
             val next = queue.removeAt(0)
             if (next.expiresAt < now) continue
+            if (next.stale?.invoke() == true) continue // já não é verdade (ex.: "caindo" com o escudo subindo)
             current = next
             currentSince = now
             val r = engine.speak(next.text, TextToSpeech.QUEUE_FLUSH, null, next.id)

@@ -611,7 +611,15 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     /** A IA fala (se a voz estiver ligada) e SEMPRE escreve no registro. */
     private fun say(line: Line) {
         addLog(line.text, line.level)
-        if (line.speak) ai.speak(line.text, line.priority)
+        if (line.speak) {
+            val stale = line.staleIf
+            ai.speak(
+                line.text, line.priority,
+                group = line.group, ttlMs = line.ttlMs,
+                interrupt = line.group == "escudo",
+                stale = if (stale == null) null else ({ stale(world.shield) })
+            )
+        }
     }
 
     private fun addLog(text: String, level: Int) {

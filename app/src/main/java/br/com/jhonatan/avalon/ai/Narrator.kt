@@ -18,7 +18,13 @@ class Line(
     val text: String,
     val priority: Priority = Priority.NORMAL,
     val level: Int = 0,
-    val speak: Boolean = true
+    val speak: Boolean = true,
+    /** Falas do mesmo grupo se substituem na fila (só a mais recente vale). */
+    val group: String? = null,
+    /** Validade da fala na fila, em ms (0 = padrão da prioridade). */
+    val ttlMs: Long = 0L,
+    /** Dado o escudo atual, diz se a fala já ficou velha demais para ser dita. */
+    val staleIf: ((Float) -> Boolean)? = null
 )
 
 /** Transforma eventos do motor em frases em português do Brasil. Kotlin puro. */
@@ -49,13 +55,8 @@ object Narrator {
         )
 
         // Falas obrigatórias do escudo, exatamente como pedido.
-        is GameEvent.ShieldMark -> when (e.percent) {
-            100 -> Line("Escudo em cem por cento", Priority.HIGH, 3)
-            90 -> Line("Escudo em noventa por cento, caindo", Priority.HIGH, 1)
-            50 -> Line("Escudo em cinquenta por cento, caindo", Priority.HIGH, 1)
-            10 -> Line("Escudo em dez por cento, caindo", Priority.CRITICAL, 2)
-            else -> null
-        }
+        // (e, quando está SUBINDO, a fala diz "subindo": nunca "caindo")
+        is GameEvent.ShieldMark -> shieldLine(e)
 
         GameEvent.ReactorHot -> Line(
             "Alerta: reator superaquecendo. Ventile o núcleo.",
@@ -177,6 +178,40 @@ object Narrator {
             Priority.HIGH, 1
         )
     }
+
+    private fun shieldWords(percent: Int): String? = when (percent) {
+        90 -> "noventa"
+        50 -> "cinquenta"
+        10 -> "dez"
+        else -> null
+    }
+
+    private fun shieldLine(e: GameEvent.ShieldMark): Line? {
+        if (e.percent == 100) {
+            return Line(
+                "Escudo em cem por cento", Priority.HIGH, 3,
+                group = "escudo", ttlMs = SHIELD_TTL, staleIf = { s -> s < 92f }
+            )
+        }
+        val words = shieldWords(e.percent) ?: return null
+        val p = e.percent.toFloat()
+        return if (e.falling) {
+            Line(
+                "Escudo em $words por cento, caindo",
+                if (e.percent == 10) Priority.CRITICAL else Priority.HIGH,
+                if (e.percent == 10) 2 else 1,
+                group = "escudo", ttlMs = SHIELD_TTL, staleIf = { s -> s > p + 8f }
+            )
+        } else {
+            Line(
+                "Escudo em $words por cento, subindo", Priority.HIGH, 3,
+                group = "escudo", ttlMs = SHIELD_TTL, staleIf = { s -> s < p - 8f }
+            )
+        }
+    }
+
+    /** As falas do escudo só valem na hora: depois de poucos segundos o número já mudou. */
+    private const val SHIELD_TTL = 3_500L
 
     private fun creditos(n: Int): String = if (n == 1) "1 crédito" else "$n créditos"
 
