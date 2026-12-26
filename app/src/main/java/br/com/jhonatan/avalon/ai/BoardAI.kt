@@ -29,7 +29,9 @@ class BoardAI(context: Context) {
         val priority: Priority,
         val expiresAt: Long,
         val group: String?,
-        val stale: (() -> Boolean)?
+        val stale: (() -> Boolean)?,
+        val rate: Float,
+        val pitch: Float
     )
 
     private val app = context.applicationContext
@@ -104,7 +106,10 @@ class BoardAI(context: Context) {
         group: String? = null,
         ttlMs: Long = 0L,
         interrupt: Boolean = false,
-        stale: (() -> Boolean)? = null
+        stale: (() -> Boolean)? = null,
+        /** Velocidade e tom da voz nesta fala (o humor da IA muda isso). */
+        rate: Float = 1.05f,
+        pitch: Float = 0.9f
     ) {
         if (!voiceEnabled || !voiceAvailable) return
         val now = SystemClock.uptimeMillis()
@@ -116,7 +121,7 @@ class BoardAI(context: Context) {
         val ttl = if (ttlMs > 0L) ttlMs else if (priority == Priority.NORMAL) 7_000L else 20_000L
         // uma fala nova do mesmo grupo substitui a que ainda esperava (ex.: o escudo mudou de novo)
         if (group != null) queue.removeAll { it.group == group }
-        val item = Item("avalon-${counter++}", text, priority, now + ttl, group, stale)
+        val item = Item("avalon-${counter++}", text, priority, now + ttl, group, stale, rate, pitch)
 
         // Insere depois do último item de prioridade igual ou maior (fila estável por prioridade).
         var at = queue.size
@@ -141,6 +146,8 @@ class BoardAI(context: Context) {
             if (next.stale?.invoke() == true) continue // já não é verdade (ex.: "caindo" com o escudo subindo)
             current = next
             currentSince = now
+            engine.setSpeechRate(next.rate)
+            engine.setPitch(next.pitch)
             val r = engine.speak(next.text, TextToSpeech.QUEUE_FLUSH, null, next.id)
             if (r == TextToSpeech.SUCCESS) return
             current = null

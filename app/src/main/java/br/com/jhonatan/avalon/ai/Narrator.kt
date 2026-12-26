@@ -10,6 +10,25 @@ import kotlin.random.Random
 enum class Priority { NORMAL, HIGH, CRITICAL }
 
 /**
+ * Humor da IA de bordo: muda o texto de algumas falas e o jeito de falar (velocidade e tom da voz).
+ * CALMA é o padrão; TENSA quando a nave está em perigo; ALIVIADA logo depois de uma boa notícia.
+ */
+enum class Mood(val rate: Float, val pitch: Float) {
+    CALMA(1.05f, 0.90f),
+    TENSA(1.20f, 1.00f),
+    ALIVIADA(0.97f, 0.93f);
+
+    companion object {
+        /** Com histerese: quem já está tenso só relaxa abaixo de 0.5, para o humor não ficar pulando. */
+        fun of(tension: Float, relief: Boolean, current: Mood): Mood = when {
+            tension >= (if (current == TENSA) 0.50f else 0.62f) -> TENSA
+            relief -> ALIVIADA
+            else -> CALMA
+        }
+    }
+}
+
+/**
  * Uma frase da IA de bordo.
  * level (cor no registro): 0 normal, 1 aviso, 2 crítico, 3 bom.
  * speak = false: só escreve no registro, sem falar.
@@ -30,17 +49,28 @@ class Line(
 /** Transforma eventos do motor em frases em português do Brasil. Kotlin puro. */
 object Narrator {
 
-    fun narrate(e: GameEvent, rng: Random = Random.Default): Line? = when (e) {
+    fun narrate(e: GameEvent, rng: Random = Random.Default, mood: Mood = Mood.CALMA): Line? = when (e) {
         is GameEvent.Impact -> null
 
         is GameEvent.ShowerStart -> Line(
-            "Rotação ${e.rotation} completa. Chuva de meteoros, força ${e.level}. Preparar para o impacto.",
+            when (mood) {
+                Mood.CALMA ->
+                    "Rotação ${e.rotation} completa. Chuva de meteoros, força ${e.level}. Preparar para o impacto."
+                Mood.TENSA ->
+                    "Rotação ${e.rotation}. Chuva de meteoros, força ${e.level}, e já estamos no limite. Segurem firme!"
+                Mood.ALIVIADA ->
+                    "Rotação ${e.rotation} completa. Nova chuva, força ${e.level}. Estamos de pé, vamos de novo."
+            },
             Priority.HIGH, 1
         )
 
         is GameEvent.ShowerEnd -> Line(
-            if (e.shield < 100) "Chuva de meteoros encerrada. Iniciando a regeneração do escudo."
-            else "Chuva de meteoros encerrada. Escudo intacto.",
+            when {
+                e.shield >= 100 -> "Chuva de meteoros encerrada. Escudo intacto."
+                mood == Mood.TENSA -> "A chuva passou, mas o escudo está ferido. Regenerando o mais rápido que dá."
+                mood == Mood.ALIVIADA -> "Passou! Chuva encerrada. Podem respirar: o escudo já está voltando."
+                else -> "Chuva de meteoros encerrada. Iniciando a regeneração do escudo."
+            },
             Priority.NORMAL, 3
         )
 
@@ -50,7 +80,8 @@ object Narrator {
         )
 
         GameEvent.ClusterExit -> Line(
-            "Saímos do aglomerado energético. Energia estabilizando.",
+            if (mood == Mood.ALIVIADA) "Saímos do aglomerado energético. Pronto, a energia está voltando."
+            else "Saímos do aglomerado energético. Energia estabilizando.",
             Priority.NORMAL, 3
         )
 
@@ -59,7 +90,8 @@ object Narrator {
         is GameEvent.ShieldMark -> shieldLine(e)
 
         GameEvent.ReactorHot -> Line(
-            "Alerta: reator superaquecendo. Ventile o núcleo.",
+            if (mood == Mood.TENSA) "Reator esquentando de novo! Ventile o núcleo agora, engenheiro."
+            else "Alerta: reator superaquecendo. Ventile o núcleo.",
             Priority.HIGH, 1
         )
 
@@ -77,7 +109,12 @@ object Narrator {
             "Ponto de manutenção detectado: ${e.system.rotulo}. Toque no ponto vermelho no holograma.",
             Priority.HIGH, 1
         ) else Line(
-            pick(
+            if (mood == Mood.TENSA) pick(
+                rng,
+                "Outra falha! ${e.system.rotulo.replaceFirstChar { it.uppercase() }}.",
+                "Mais uma: ${e.system.rotulo}. A cascata não para.",
+                "Falha em cascata, de novo: ${e.system.rotulo}."
+            ) else pick(
                 rng,
                 "Novo ponto de manutenção: ${e.system.rotulo}.",
                 "Falha detectada: ${e.system.rotulo}.",
@@ -92,8 +129,13 @@ object Narrator {
         )
 
         is GameEvent.RepairDone -> Line(
-            if (e.remaining == 0) "Conserto concluído: ${e.system.rotulo}. Todos os sistemas estáveis."
-            else "Conserto concluído: ${e.system.rotulo}.",
+            when {
+                e.remaining == 0 && mood == Mood.ALIVIADA ->
+                    "Conserto concluído: ${e.system.rotulo}. Todos os sistemas estáveis. Bom trabalho, engenheiro."
+                e.remaining == 0 -> "Conserto concluído: ${e.system.rotulo}. Todos os sistemas estáveis."
+                mood == Mood.TENSA -> "Conserto concluído: ${e.system.rotulo}. Próximo, rápido!"
+                else -> "Conserto concluído: ${e.system.rotulo}."
+            },
             Priority.NORMAL, 3
         )
 
@@ -110,7 +152,11 @@ object Narrator {
         )
 
         is GameEvent.Milestone -> Line(
-            "${e.minutes} minutos de sobrevivência. Continue assim, engenheiro.",
+            when (mood) {
+                Mood.TENSA -> "${e.minutes} minutos de sobrevivência. Ainda de pé, mas ninguém relaxa."
+                Mood.ALIVIADA -> "${e.minutes} minutos de sobrevivência. A nave está respirando melhor."
+                Mood.CALMA -> "${e.minutes} minutos de sobrevivência. Continue assim, engenheiro."
+            },
             Priority.NORMAL, 3
         )
 
@@ -152,6 +198,7 @@ object Narrator {
                 CreditReason.REPARO -> "reparo concluído."
                 CreditReason.AGLOMERADO -> "aglomerado atravessado."
                 CreditReason.VENTILACAO -> "reator ventilado."
+                CreditReason.SINAL -> "sinal respondido."
             },
             Priority.NORMAL, 3, speak = false
         )
@@ -177,6 +224,80 @@ object Narrator {
                 "Preparem o escudo e decidam a carga das baterias.",
             Priority.HIGH, 1
         )
+
+        // ---------------------------------------------------------- história e eventos aleatórios
+        is GameEvent.Story -> storyLine(e)
+
+        is GameEvent.FlareStart -> Line(
+            "Alerta: erupção solar. O reator vai esquentar e o escudo regenera mais devagar por alguns segundos." +
+                (if (e.solar) " Em compensação, a bateria solar carrega três vezes mais rápido." else ""),
+            Priority.HIGH, 1
+        )
+
+        GameEvent.FlareEnd -> Line("Erupção solar encerrada. O reator volta ao normal.", Priority.NORMAL, 3)
+
+        GameEvent.SignalDetected -> Line(
+            "Sinal de uma nave à deriva captado. Toque no botão SINAL para responder em doze segundos. " +
+                "Pode ser salvamento, ou pode ser um eco falso.",
+            Priority.HIGH, 1
+        )
+
+        is GameEvent.SignalResult -> if (e.ok) Line(
+            "Contato estabelecido! Salvamos suprimentos da nave à deriva: mais dois créditos de engenharia" +
+                (if (e.bank) " e carga extra nas baterias." else "."),
+            Priority.HIGH, 3
+        ) else Line(
+            "Era um eco falso. Responder custou energia e esquentou o reator.",
+            Priority.HIGH, 2
+        )
+
+        GameEvent.SignalLost -> Line("O sinal se perdeu. Talvez fosse só um eco.", Priority.NORMAL, 0)
+
+        GameEvent.GlitchStart -> Line(
+            "Falha nos sensores: as leituras das barras estão instáveis por alguns segundos. " +
+                "Confie no holograma, não nos números.",
+            Priority.HIGH, 1
+        )
+
+        GameEvent.GlitchEnd -> Line("Sensores recalibrados. Leituras confiáveis de novo.", Priority.NORMAL, 3)
+    }
+
+    // ---------------------------------------------------------- história: textos originais
+    private val LOGS = arrayOf(
+        "Registro de bordo. A travessia segue, e milhares de passageiros dormem confiando em nós.",
+        "Registro de bordo. Cada rotação é um dia a menos até o destino. Parece pouco, mas é o que nos mantém vivos.",
+        "Registro de bordo. O casco guarda as marcas de todas as chuvas. A Avalon aguenta mais do que parece.",
+        "Registro de bordo. Os sistemas de hibernação continuam estáveis. Lá dentro, ninguém sabe o que enfrentamos.",
+        "Registro de bordo. A poeira desta região do espaço é mais densa que o previsto. Os mapas estavam errados.",
+        "Registro de bordo. Eu nunca me canso, mas entendo por que você precisa de pausas, engenheiro. Respire.",
+        "Registro de bordo. Se esta nave chegar ao destino, será por causa de cada conserto que você fez.",
+        "Registro de bordo. O destino ainda está longe demais para ser visto, mas perto o bastante para continuar.",
+        "Registro de bordo. Faz tempo que passamos por tanta coisa sem perder o rumo. Orgulho é a palavra, se eu pudesse usá-la."
+    )
+
+    private val PODS = arrayOf(
+        214 to "Mãe, quando eu acordar, o primeiro café é por minha conta.",
+        1032 to "Se alguém estiver ouvindo: eu não tenho medo de dormir.",
+        87 to "Deixei um bilhete pra mim mesmo. Lembre-se de por que viemos.",
+        2210 to "Quando chegarmos, quero plantar uma árvore. Qualquer uma, mas com raiz.",
+        455 to "Vovô, a casa nova vai ter varanda, prometo.",
+        3071 to "Obrigado, tripulação. Durmam também, quando der.",
+        918 to "Meu filho está na cápsula ao lado. Se algo der errado, cuidem primeiro dele.",
+        140 to "Tenho uma playlist inteira esperando pelo destino. Alguém me avisa quando chegar?",
+        2764 to "Fiz as malas pensando em tudo, menos na saudade.",
+        601 to "Se a viagem for longa, que o sonho seja bom.",
+        1888 to "Pedi pra ser acordado só no fim. Pelo visto, confiei nas pessoas certas.",
+        356 to "Dizem que o espaço é frio, mas aqui dentro tem gente torcendo por vocês."
+    )
+
+    private fun storyLine(e: GameEvent.Story): Line {
+        val text = if (e.kind == 0) {
+            LOGS[e.index.coerceIn(0, LOGS.size - 1)]
+        } else {
+            val (num, msg) = PODS[e.index.coerceIn(0, PODS.size - 1)]
+            "Mensagem gravada, cápsula $num: $msg"
+        }
+        return Line(text, Priority.NORMAL, 4, group = "historia", ttlMs = 9_000L)
     }
 
     private fun shieldWords(percent: Int): String? = when (percent) {

@@ -116,4 +116,29 @@ object Balance {
     const val QUANTICO_SECONDS = 16f
     const val QUANTICO_COOLDOWN = 91f
     const val QUANTICO_REGEN = 4f           // % de escudo por segundo enquanto ativo
+
+    // ---- História: registros de bordo e mensagens gravadas dos passageiros
+    const val STORY_FIRST_AT = 30f          // segundos até o primeiro registro
+    const val STORY_GAP_MIN = 40f
+    const val STORY_GAP_SPREAD = 25f
+    const val STORY_DEFER_LIMIT = 25f       // se não houver um momento calmo, o registro é descartado
+    const val STORY_LOGS = 9                // quantos registros de bordo existem (em ordem)
+    const val STORY_PODS = 12               // quantas mensagens gravadas de passageiros existem
+
+    // ---- Eventos aleatórios (só em momento calmo)
+    const val EVENT_MIN_ROTATION = 3
+    const val EVENT_FIRST_AT = 80f
+    const val EVENT_GAP_MIN = 45f
+    const val EVENT_GAP_SPREAD = 35f
+    const val FLARE_SECONDS = 16f
+    const val FLARE_HEAT = 0.45f            // °/s a mais no reator
+    const val FLARE_REGEN = 0.9f            // a regeneração do escudo fica 10% mais lenta
+    const val FLARE_SOLAR = 3f              // a bateria solar carrega 3x
+    const val SIGNAL_SECONDS = 12f
+    const val SIGNAL_GOOD_CHANCE = 0.65f
+    const val SIGNAL_CREDITS = 2
+    const val SIGNAL_CHARGE = 10f           // carga extra no banco (se já liberado)
+    const val SIGNAL_FAKE_ENERGY = 12f
+    const val SIGNAL_FAKE_HEAT = 10f
+    const val GLITCH_SECONDS = 9f
 }

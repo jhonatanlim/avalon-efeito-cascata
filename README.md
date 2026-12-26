@@ -99,6 +99,43 @@ Os pulsos são lentos (cerca de 1,2 por segundo) e nunca vão de apagado a cheio
 
 ---
 
+## 1d. Voz do escudo: "subindo" × "caindo"
+
+A IA agora diz a direção certa. Caindo: "Escudo em noventa / cinquenta / dez por cento, **caindo**". Voltando a subir:
+"Escudo em noventa / cinquenta / dez por cento, **subindo**", e "Escudo em cem por cento" ao encher. As falas obrigatórias
+(100 e as de queda) continuam com o texto exato. Para nunca falar algo velho: as falas do escudo valem só ~3,5 s na fila,
+uma nova substitui a anterior, a fala é descartada se o escudo já mudou muito, e elas interrompem outras falas comuns.
+
+## 1e. Mais vida no visual
+
+- **Estrelas em 3 camadas** com paralaxe: derivam devagar, balançam com a rotação da nave e acompanham o giro da câmera.
+- **Radar** no canto de baixo à esquerda: mostra os meteoros chegando (sem o upgrade **Sensores** só enxerga os que já estão
+  perto; com ele mostra a chuva toda e um arco que enche até a próxima chuva e pulsa em âmbar quando ela está chegando).
+- **Interferência** no holograma: linhas de varredura finas e uma faixa de luz que desce; fendas de imagem quando a nave
+  sofre (tremor forte, escudo ou casco muito baixos).
+- **Câmera com o dedo**: arraste para **girar** o holograma, use a **pinça** para ampliar (0,8× a 2,5×; ampliado, arrastar
+  move a imagem), **toque duas vezes** (ou no botão "↺ VISTA") para voltar ao normal. Os pontos vermelhos continuam tocáveis
+  em qualquer zoom.
+- **Toque num sistema** (não vermelho) e aparece um cartão por ~4,5 s com o nome, se está **operacional** ou em **falha**
+  (e a gravidade) e uma leitura: escudo %, energia %, o reator em palavras (FRIO, MORNO, QUENTE, MUITO QUENTE, CRÍTICO — a
+  temperatura numérica continua escondida de propósito), cápsulas restauradas etc.
+
+## 1f. História, humor da IA e eventos aleatórios
+
+- **Humor da IA**: CALMA, TENSA ou ALIVIADA, conforme a tensão da partida (e boas notícias recentes). Muda o texto de várias
+  falas e o jeito de falar: mais rápida e aguda quando tensa, mais lenta quando aliviada. As falas obrigatórias do escudo não mudam.
+- **Registros de bordo** (9, em ordem) e **mensagens gravadas de passageiros** (12, sorteadas sem repetir) aparecem em
+  momentos **calmos** (sem chuva, escudo > 40%, reator frio, fora do aglomerado), a cada ~40 a 65 s. Aparecem em violeta no
+  registro e a IA fala. Se não houver um momento calmo em ~25 s, aquele registro é pulado.
+- **Eventos aleatórios** (a partir da 3ª rotação, só em momento calmo, intervalo de 45 a 80 s, nunca dois ao mesmo tempo):
+  - **Erupção solar** (16 s): o reator esquenta mais, o escudo regenera 10% mais devagar e a bateria solar carrega 3×.
+  - **Sinal de nave à deriva** (12 s para responder): botão **SINAL**. 65% de chance de ser real (+2 créditos de engenharia e
+    +10 de carga nas baterias); 35% é eco falso (−12 de energia e +10 no calor do reator). Se ignorar, o sinal se perde.
+  - **Falha de sensores** (9 s): as **barras** de escudo, energia e casco mentem (variam com ruído) e a tela tem fendas de
+    imagem. O motor e o holograma continuam verdadeiros, e a IA avisa na hora.
+
+---
+
 ## 2. Requisitos
 
 - **Android Studio** Narwhal 3 Feature Drop (2025.1.3) ou mais novo. (Ele já traz o JDK 17.)
@@ -279,14 +316,14 @@ AvalonCascata/
             ├── GameViewModel.kt         loop do jogo (Choreographer), estado, comandos
             ├── model/                   Models.kt (estados, eventos, sistemas), Format.kt
             ├── engine/                  Balance.kt, GameWorld.kt (simulação), RepairSession.kt (minigames)
-            ├── ai/                      Narrator.kt (falas), BoardAI.kt (TextToSpeech + fila de prioridade)
+            ├── ai/                      Narrator.kt (falas, humor, história), BoardAI.kt (TextToSpeech + fila de prioridade)
             ├── audio/                   GameAudio.kt (bips e vibração), SynthCore.kt (sintetizador procedural,
             │                            Kotlin puro), AmbientAudio.kt (toca o sintetizador com AudioTrack)
             ├── data/GameStore.kt        recorde e partida salva (SharedPreferences)
-            └── ui/                      AvalonApp, GameScreen, HologramRenderer, Legend, Icons,
+            └── ui/                      AvalonApp, GameScreen, HologramRenderer, HoloCamera (giro/zoom), Radar, Legend, Icons,
                                          BankIcons (19 ícones vetoriais das baterias/upgrades),
                                          BankUi (faixa de baterias e loja de upgrades),
-                                         ScreenFx (alerta vermelho, vidro trincado, blecaute),
+                                         ScreenFx (alerta vermelho, vidro trincado, blecaute, interferência, erupção),
                                          RepairOverlay (3 minigames), Screens (início/pausa/fim), Widgets, Palette
 ```
 
@@ -347,7 +384,13 @@ Este projeto foi escrito num ambiente **sem acesso ao Google Maven/Android SDK**
 - o app inteiro passou na checagem de tipos do Kotlin contra o `android.jar` real da API 36
   (TextToSpeech, ToneGenerator, Vibrator, Choreographer, SharedPreferences…) e contra versões
   simplificadas (stubs) das APIs do Compose/AndroidX;
+- as falas de "subindo" × "caindo" do escudo foram simuladas (queda até 10% e volta até 100%, oscilação em volta de 50%
+  sem repetir fala);
+- a história e os eventos aleatórios foram simulados em 24 partidas: só aparecem em momento calmo, nunca dois eventos juntos,
+  nunca antes da 3ª rotação, mensagens sem repetir, sinal real em 65% dos casos, +2 créditos no sinal real, e o save antigo
+  (sem as chaves novas) continua carregando; o equilíbrio de sobrevivência ficou igual ao de antes;
+- a matemática da câmera (giro, zoom em volta dos dedos, limites, deslocamento, reset) foi testada à parte;
 - XMLs (manifesto, ícone, tema) validados.
 
 O que **não** pôde ser provado sem o Gradle: resolução das dependências, empacotamento do APK e o
-visual real nas telas. Se o primeiro build acusar algum erro, é pontual — me mande a mensagem.
+visual real nas telas (radar, interferência, estrelas, gestos de toque e a voz com humor só dá para julgar rodando no celular). Se o primeiro build acusar algum erro, é pontual — me mande a mensagem.

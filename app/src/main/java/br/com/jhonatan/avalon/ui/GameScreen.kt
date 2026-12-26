@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,6 +48,7 @@ import br.com.jhonatan.avalon.GameViewModel
 import br.com.jhonatan.avalon.engine.Balance
 import br.com.jhonatan.avalon.model.GameState
 import br.com.jhonatan.avalon.model.Phase
+import br.com.jhonatan.avalon.model.SystemId
 import br.com.jhonatan.avalon.model.clock
 import br.com.jhonatan.avalon.model.pts
 import kotlinx.coroutines.delay
@@ -156,6 +159,30 @@ private fun Stage(
     modifier: Modifier
 ) {
     val shape = RoundedCornerShape(16.dp)
+    val cam = renderer.cam
+    var altered by remember { mutableStateOf(false) }
+    var selected by remember { mutableIntStateOf(-1) }
+    var selStamp by remember { mutableIntStateOf(0) }
+    val lastTap = remember { FloatArray(3) } // instante, x, y do último toque (para o toque duplo)
+
+    fun resetView() {
+        cam.reset()
+        altered = false
+        selected = -1
+        renderer.selected = -1
+    }
+    // voltar ao menu zera a câmera; o cartão do sistema some sozinho depois de alguns segundos
+    LaunchedEffect(state.phase) { if (state.phase == Phase.MENU) resetView() }
+    LaunchedEffect(selStamp) {
+        if (selected >= 0) {
+            delay(4500)
+            selected = -1
+            renderer.selected = -1
+        }
+    }
+    val signalUp = state.signalLeft > 0f
+    val cardVisible = selected >= 0 && !signalUp && state.phase == Phase.JOGANDO
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -174,15 +201,43 @@ private fun Stage(
             .clip(shape)
             .background(Color(0x99020D18))
     ) {
-        // o holograma (e os toques nos pontos vermelhos)
+        // o holograma: toque num ponto vermelho conserta; toque num sistema mostra o estado;
+        // arrastar gira, pinça amplia, toque duplo volta ao normal
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(vm) {
-                    detectTapGestures { offset ->
-                        val id = renderer.hitTest(offset.x, offset.y)
-                        if (id >= 0) vm.openRepair(id)
+                .pointerInput(Unit) {
+                    detectTransformGestures { centroid, pan, zoom, _ ->
+                        cam.gesture(
+                            centroid.x, centroid.y, pan.x, pan.y, zoom,
+                            size.width.toFloat(), size.height.toFloat()
+                        )
+                        altered = cam.altered
                     }
+                }
+                .pointerInput(vm) {
+                    detectTapGestures(onTap = { offset ->
+                        val t = SystemClock.uptimeMillis().toFloat()
+                        val dx = offset.x - lastTap[1]
+                        val dy = offset.y - lastTap[2]
+                        if (t - lastTap[0] < 320f && dx * dx + dy * dy < 3600f * density * density) {
+                            lastTap[0] = 0f
+                            resetView()
+                        } else {
+                            lastTap[0] = t
+                            lastTap[1] = offset.x
+                            lastTap[2] = offset.y
+                            val id = renderer.hitTest(offset.x, offset.y)
+                            if (id >= 0) {
+                                vm.openRepair(id)
+                            } else {
+                                val code = renderer.systemAt(offset.x, offset.y)
+                                selected = code
+                                renderer.selected = code
+                                selStamp++
+                            }
+                        }
+                    })
                 }
         ) {
             if (vm.frame.intValue >= 0) {
@@ -196,13 +251,57 @@ private fun Stage(
                 drawEdge(state, SystemClock.uptimeMillis() / 1000f)
             }
         }
+        // interferência e linhas de varredura do holograma (não captura toques)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            if (vm.frame.intValue >= 0 && state.phase != Phase.MENU) {
+                drawInterference(state.shield, state.hull, vm.shakeLevel(), SystemClock.uptimeMillis() / 1000f)
+            }
+        }
         // rótulos
-        Box(modifier = Modifier.align(Alignment.TopStart).padding(10.dp)) {
+        Column(
+            modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
             val level = if (state.showerActive) state.showerLevel else state.showerLevel + 1
             Chip(
                 text = if (state.showerActive) "FORÇA $level" else "PRÓXIMA: FORÇA $level",
                 color = Pal.storm(level)
             )
+            if (state.flare > 0f) Chip(text = "ERUPÇÃO SOLAR ${kotlin.math.ceil(state.flare).toInt()}s", color = Pal.Orange)
+            if (state.glitch > 0f) Chip(text = "SENSORES INSTÁVEIS", color = Pal.Red)
+        }
+        if (state.phase == Phase.JOGANDO) {
+            Radar(
+                frame = vm.frame, world = { vm.displayWorld }, state = state,
+                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
+            )
+        }
+        if (signalUp && state.phase == Phase.JOGANDO) {
+            SignalButton(
+                frame = vm.frame, secondsLeft = state.signalLeft,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+                onTap = { vm.respondSignal() }
+            )
+        }
+        if (cardVisible) {
+            SystemCard(
+                code = selected, state = state,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
+            )
+        }
+        if (altered) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 8.dp, bottom = if (cardVisible) 86.dp else 8.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xCC010A12))
+                    .border(1.dp, Pal.Cyan.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                    .pointerInput(Unit) { detectTapGestures(onTap = { resetView() }) }
+                    .padding(horizontal = 9.dp, vertical = 5.dp)
+            ) {
+                Mono("↺ VISTA", Pal.Cyan, 11, bold = true, spacing = 1f, maxLines = 1)
+            }
         }
         Box(modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)) {
             val arrow = when {
@@ -212,11 +311,112 @@ private fun Stage(
             }
             Chip(text = "DEMANDA ${state.demand}%$arrow", color = Pal.ventButton(state.demand * 2.4f))
         }
-        if (state.points.isNotEmpty() && state.phase == Phase.JOGANDO) {
+        if (state.points.isNotEmpty() && state.phase == Phase.JOGANDO && !signalUp && !cardVisible) {
             Box(modifier = Modifier.align(Alignment.BottomCenter).padding(10.dp)) {
                 Mono("TOQUE NO PONTO VERMELHO PARA CONSERTAR", Pal.Red, 10, spacing = 1f, maxLines = 1)
             }
         }
+    }
+}
+
+/** Palavra para o calor do reator (a barra numérica fica escondida de propósito; aqui é só uma pista). */
+private fun heatWord(heat: Float): Pair<String, Color> = when {
+    heat < 35f -> "FRIO" to Pal.Green
+    heat < 55f -> "MORNO" to Pal.Green
+    heat < Balance.HEAT_WARN -> "QUENTE" to Pal.Amber
+    heat < Balance.HEAT_CRIT -> "MUITO QUENTE" to Pal.Orange
+    else -> "CRÍTICO" to Pal.Red
+}
+
+/**
+ * Cartão com o estado do sistema que o jogador tocou no holograma: nome, se está operacional ou em falha
+ * (e a gravidade) e uma leitura do que aquele sistema controla.
+ */
+@Composable
+private fun SystemCard(code: Int, state: GameState, modifier: Modifier) {
+    val sys = if (code >= 100) SystemId.CAPSULAS else SystemId.values().getOrNull(code) ?: return
+    val sev = state.systemSeverity.getOrElse(sys.ordinal) { 0 }
+    val statusColor = when (sev) {
+        0 -> Pal.Green
+        1 -> Pal.Amber
+        else -> Pal.Red
+    }
+    val status = if (sev == 0) "OPERACIONAL" else "FALHA · GRAVIDADE $sev"
+    var metricColor = Pal.Muted
+    val metric = when (sys) {
+        SystemId.ENERGIA -> "ENERGIA ${state.energy.roundToInt()}% · DEMANDA ${state.demand}%"
+        SystemId.GRAVIDADE -> if (sev == 0) "Anel girando estável" else "Anel desequilibrado"
+        SystemId.SUPORTE_VIDA -> if (sev == 0) "Ar e temperatura estáveis" else "Ar da nave instável"
+        SystemId.NAVEGACAO -> "ROTAÇÃO ${state.rotations} · TEMPO ${clock(state.elapsed.toInt())}"
+        SystemId.REATOR -> {
+            val (word, c) = heatWord(state.heat)
+            metricColor = c
+            "NÚCLEO $word"
+        }
+        SystemId.ESCUDO -> {
+            val trend = when {
+                state.shieldTrend < 0 -> " · caindo"
+                state.shieldTrend > 0 || state.regenerating -> " · regenerando"
+                else -> ""
+            }
+            metricColor = Pal.shield(state.shield)
+            "ESCUDO ${state.shield.roundToInt()}%$trend"
+        }
+        SystemId.COMUNICACOES -> when {
+            state.signalLeft > 0f -> "SINAL DETECTADO · ${kotlin.math.ceil(state.signalLeft).toInt()}s"
+            sev == 0 -> "Antena em silêncio"
+            else -> "Antena danificada"
+        }
+        SystemId.CAPSULAS -> "RESTAURADAS ${state.podsOk}/${Balance.POD_COUNT}"
+    }
+    val shape = RoundedCornerShape(10.dp)
+    Column(
+        modifier = modifier
+            .widthIn(max = 196.dp)
+            .clip(shape)
+            .background(Color(0xDD010A12))
+            .border(1.dp, statusColor.copy(alpha = 0.7f), shape)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Mono(sys.rotulo.uppercase(), Pal.Ink, 11, bold = true, spacing = 1f, maxLines = 1)
+        Mono(status, statusColor, 11, bold = true, spacing = 1f, maxLines = 1)
+        Mono(metric, metricColor, 11, spacing = 0.5f, maxLines = 1)
+    }
+}
+
+/** Botão do sinal de uma nave à deriva: aparece só durante a janela do evento. */
+@Composable
+private fun SignalButton(
+    frame: androidx.compose.runtime.MutableIntState,
+    secondsLeft: Float,
+    modifier: Modifier,
+    onTap: () -> Unit
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(Color(0xCC010A12))
+            .drawBehind {
+                if (frame.intValue >= 0) {
+                    val now = SystemClock.uptimeMillis() / 1000f
+                    val pulse = 0.5f + 0.5f * sin(now * 7f)
+                    drawRect(color = Pal.Cyan, alpha = 0.10f + 0.18f * pulse)
+                    drawRoundRect(
+                        color = Pal.Cyan, cornerRadius = CornerRadius(12.dp.toPx()),
+                        alpha = 0.55f + 0.45f * pulse, style = Stroke(width = 2.dp.toPx())
+                    )
+                }
+            }
+            .pointerInput(Unit) { detectTapGestures(onPress = { onTap() }) }
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Mono(
+            "SINAL · RESPONDER ${kotlin.math.ceil(secondsLeft).toInt()}s",
+            Pal.Cyan, 13, bold = true, spacing = 1f, maxLines = 1
+        )
     }
 }
 
@@ -381,6 +581,7 @@ private fun LogPanel(state: GameState) {
                 1 -> Pal.Amber
                 2 -> Pal.Red
                 3 -> Pal.Green
+                4 -> Pal.VioletLight
                 else -> Pal.Ink
             }
             val age = lines.size - 1 - i

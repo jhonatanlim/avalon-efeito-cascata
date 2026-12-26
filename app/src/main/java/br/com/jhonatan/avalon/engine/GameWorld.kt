@@ -136,6 +136,17 @@ class GameWorld(private val rng: Random = Random.Default) {
     private var battWarned = false
     private var plasmaHot = false
 
+    // ---- história e eventos aleatórios
+    var flareT = 0f
+    var signalT = 0f
+    var glitchT = 0f
+    private var nextStoryAt = Balance.STORY_FIRST_AT
+    private var storyCount = 0
+    private var storyLogNext = 0
+    private var podSeen = 0
+    private var nextEventAt = Balance.EVENT_FIRST_AT
+    private var lastEvent = -1
+
     fun has(u: UpgradeId): Boolean = (upgradeBits and u.bit) != 0
 
     /** Fila de eventos para a IA de bordo, o som e a vibração. */
@@ -161,6 +172,7 @@ class GameWorld(private val rng: Random = Random.Default) {
         stepHull(dt)
         stepBank(dt)
         stepTimers(dt)
+        stepStory(dt)
         checkThresholds(dt)
     }
 
@@ -464,6 +476,7 @@ class GameWorld(private val rng: Random = Random.Default) {
             if (esc > 0f) rate /= 1f + 0.6f * esc
             if (shieldBoost > 0f) rate *= 1.6f
             if (has(UpgradeId.ESCUDO_REGEN)) rate *= 1.8f
+            if (flareT > 0f) rate *= Balance.FLARE_REGEN
             rate *= 1f - (if (has(UpgradeId.MATRIZ)) 0.28f else 0.55f) * clusterEnv
             rate /= bankPenalty()
             shield = min(100f, shield + rate * dt)
@@ -522,6 +535,7 @@ class GameWorld(private val rng: Random = Random.Default) {
         rate += clusterEnv * clusterStrength * Balance.CLUSTER_HEAT
         if (blackout > 0f) rate += 0.25f
         if (plasmaHot) rate += Balance.PLASMA_HEAT
+        if (flareT > 0f) rate += Balance.FLARE_HEAT
         if (heatEase > 0f) rate *= 0.55f
         if (has(UpgradeId.DISSIPADOR)) rate *= 0.75f
         rate -= Balance.HEAT_PASSIVE_COOL * (if (has(UpgradeId.DISSIPADOR)) 1.6f else 1f)
@@ -799,7 +813,8 @@ class GameWorld(private val rng: Random = Random.Default) {
             val i = b.ordinal
             if (b == BatteryId.SOLAR && !calm) continue
             if (batt[i] < b.capacidade) {
-                batt[i] = min(b.capacidade, batt[i] + b.recarga * mult * dt)
+                val solar = if (b == BatteryId.SOLAR && flareT > 0f) Balance.FLARE_SOLAR else 1f
+                batt[i] = min(b.capacidade, batt[i] + b.recarga * mult * solar * dt)
                 if (b == BatteryId.PLASMA) plasmaCharging = true
             }
         }
@@ -965,6 +980,134 @@ class GameWorld(private val rng: Random = Random.Default) {
         return n
     }
 
+    // ================================================================ história e eventos aleatórios
+    /** Momento calmo: sem chuva, escudo e reator em ordem, longe do aglomerado e da próxima chuva. */
+    private fun isCalmMoment(): Boolean =
+        over == null && !showerActive && meteors.isEmpty() && !clusterActive && clusterEnv < 0.05f &&
+            shield > 40f && heat < Balance.HEAT_WARN && energy > 25f && hull > 30f
+
+    private fun stepStory(dt: Float) {
+        if (flareT > 0f) {
+            flareT -= dt
+            if (flareT <= 0f) {
+                flareT = 0f
+                events.add(GameEvent.FlareEnd)
+            }
+        }
+        if (signalT > 0f) {
+            signalT -= dt
+            if (signalT <= 0f) {
+                signalT = 0f
+                events.add(GameEvent.SignalLost)
+            }
+        }
+        if (glitchT > 0f) {
+            glitchT -= dt
+            if (glitchT <= 0f) {
+                glitchT = 0f
+                events.add(GameEvent.GlitchEnd)
+            }
+        }
+        val calm = isCalmMoment()
+        var busy = flareT > 0f || signalT > 0f || glitchT > 0f
+
+        if (!busy && rotations >= Balance.EVENT_MIN_ROTATION && elapsed >= nextEventAt && calm &&
+            rotationFraction < 0.5f
+        ) {
+            startRandomEvent()
+            busy = true
+            nextStoryAt = max(nextStoryAt, elapsed + 20f)
+        }
+
+        if (!busy && elapsed >= nextStoryAt) {
+            if (calm && rotationFraction < 0.8f) {
+                emitStory()
+                nextStoryAt = elapsed + Balance.STORY_GAP_MIN + rng.nextFloat() * Balance.STORY_GAP_SPREAD
+            } else if (elapsed - nextStoryAt > Balance.STORY_DEFER_LIMIT) {
+                nextStoryAt = elapsed + 12f + rng.nextFloat() * 18f // perdeu a hora: tenta mais tarde
+            }
+        }
+    }
+
+    /** Alterna registros de bordo (em ordem) com mensagens gravadas de passageiros (sorteadas sem repetir). */
+    private fun emitStory() {
+        val wantLog = storyCount % 2 == 0 && storyLogNext < Balance.STORY_LOGS
+        storyCount++
+        if (wantLog) {
+            events.add(GameEvent.Story(0, storyLogNext++))
+        } else {
+            val all = (1 shl Balance.STORY_PODS) - 1
+            if ((podSeen and all) == all) podSeen = 0
+            var i: Int
+            do {
+                i = rng.nextInt(Balance.STORY_PODS)
+            } while ((podSeen and (1 shl i)) != 0)
+            podSeen = podSeen or (1 shl i)
+            events.add(GameEvent.Story(1, i))
+        }
+    }
+
+    private fun startRandomEvent() {
+        // 0 erupção solar, 1 sinal de nave à deriva, 2 falha de sensores; nunca o mesmo duas vezes seguidas
+        var k: Int
+        do {
+            k = rng.nextInt(3)
+        } while (k == lastEvent)
+        lastEvent = k
+        nextEventAt = elapsed + Balance.EVENT_GAP_MIN + rng.nextFloat() * Balance.EVENT_GAP_SPREAD
+        when (k) {
+            0 -> {
+                flareT = Balance.FLARE_SECONDS
+                events.add(GameEvent.FlareStart(solar = battUnlocked))
+            }
+            1 -> {
+                signalT = Balance.SIGNAL_SECONDS
+                events.add(GameEvent.SignalDetected)
+            }
+            else -> {
+                glitchT = Balance.GLITCH_SECONDS
+                events.add(GameEvent.GlitchStart)
+            }
+        }
+    }
+
+    /** O jogador tocou no botão SINAL. 65% de chance de ser um sinal de verdade. */
+    fun respondSignal(): Boolean {
+        if (over != null || signalT <= 0f) return false
+        signalT = 0f
+        val ok = rng.nextFloat() < Balance.SIGNAL_GOOD_CHANCE
+        if (ok) {
+            awardCredits(Balance.SIGNAL_CREDITS, CreditReason.SINAL)
+            if (battUnlocked) {
+                var left = Balance.SIGNAL_CHARGE
+                for (b in BatteryId.values()) {
+                    if (left <= 0f) break
+                    val give = min(left, b.capacidade - batt[b.ordinal])
+                    if (give > 0f) {
+                        batt[b.ordinal] += give
+                        left -= give
+                    }
+                }
+            }
+        } else {
+            energy = max(0f, energy - Balance.SIGNAL_FAKE_ENERGY)
+            heat = min(100f, heat + Balance.SIGNAL_FAKE_HEAT)
+        }
+        events.add(GameEvent.SignalResult(ok, battUnlocked))
+        return true
+    }
+
+    /** Tensão da partida (0 a 1): guia a trilha sonora e o humor da IA de bordo. */
+    fun tension(): Float {
+        var t = 0.15f + 0.045f * min(showerLevel, 8)
+        t += (1f - shield / 100f) * 0.35f
+        t += ((heat - 50f) / 50f).coerceIn(0f, 1f) * 0.25f
+        t += (1f - hull / 100f) * 0.2f
+        if (showerActive) t += 0.12f
+        t += clusterEnv * 0.15f
+        return t.coerceIn(0f, 1f)
+    }
+
     // ================================================================ pontuação
     fun score(): Int = (
         elapsed * Balance.SCORE_PER_SECOND +
@@ -1013,6 +1156,12 @@ class GameWorld(private val rng: Random = Random.Default) {
         put("quaCd", quanticoCd)
         put("capCd", capAutoCd)
         put("droneT", droneT)
+        put("nextStoryAt", nextStoryAt)
+        put("storyCount", storyCount)
+        put("storyLog", storyLogNext)
+        put("podSeen", podSeen)
+        put("nextEventAt", nextEventAt)
+        put("lastEvent", lastEvent)
         for (p in failures) put("f", "${p.system.name}|${p.severity}|${p.pod}|${p.unresolvedFor}|${p.id}")
     }
 
@@ -1067,6 +1216,12 @@ class GameWorld(private val rng: Random = Random.Default) {
                 w.quanticoCd = f("quaCd", 0f)
                 w.capAutoCd = f("capCd", 0f)
                 w.droneT = f("droneT", 0f)
+                w.nextStoryAt = f("nextStoryAt", w.elapsed + 30f)
+                w.storyCount = n("storyCount", 0)
+                w.storyLogNext = n("storyLog", 0).coerceIn(0, Balance.STORY_LOGS)
+                w.podSeen = n("podSeen", 0)
+                w.nextEventAt = f("nextEventAt", w.elapsed + 50f)
+                w.lastEvent = n("lastEvent", -1)
                 val bits = n("pods", 0)
                 for (i in w.podRestored.indices) w.podRestored[i] = (bits and (1 shl i)) != 0
                 for (line in fails) {

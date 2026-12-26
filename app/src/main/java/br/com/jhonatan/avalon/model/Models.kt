@@ -59,7 +59,7 @@ enum class UpgradeId(
     val bit: Int get() = 1 shl ordinal
 }
 
-enum class CreditReason { ROTACAO, REPARO, AGLOMERADO, VENTILACAO }
+enum class CreditReason { ROTACAO, REPARO, AGLOMERADO, VENTILACAO, SINAL }
 
 enum class ChargeAction {
     ESCUDO, REPARO, ECONOMIA_ON, ECONOMIA_OFF, CAPACITOR_AUTO, CAPACITOR_MANUAL, INJETOR, QUANTICO
@@ -68,7 +68,7 @@ enum class ChargeAction {
 /** Ponto vermelho de manutenção, como a interface enxerga. */
 data class MaintInfo(val id: Int, val system: SystemId, val severity: Int)
 
-/** Uma linha do registro de eventos da IA de bordo. level: 0 normal, 1 aviso, 2 crítico, 3 bom. */
+/** Uma linha do registro de eventos da IA de bordo. level: 0 normal, 1 aviso, 2 crítico, 3 bom, 4 história. */
 data class LogLine(val id: Long, val time: String, val text: String, val level: Int)
 
 /** Tudo o que o motor avisa para o resto do app (a IA de bordo, o som, a vibração). */
@@ -101,6 +101,17 @@ sealed class GameEvent {
     data class UpgradeDenied(val id: UpgradeId, val locked: Boolean) : GameEvent()
     data class DroneRepaired(val system: SystemId) : GameEvent()
     data class SensorWarning(val rotation: Int) : GameEvent()
+
+    // ---- história e eventos aleatórios
+    /** kind 0 = registro de bordo (index = ordem), kind 1 = mensagem gravada de uma cápsula. */
+    data class Story(val kind: Int, val index: Int) : GameEvent()
+    data class FlareStart(val solar: Boolean) : GameEvent()
+    data object FlareEnd : GameEvent()
+    data object SignalDetected : GameEvent()
+    data class SignalResult(val ok: Boolean, val bank: Boolean) : GameEvent()
+    data object SignalLost : GameEvent()
+    data object GlitchStart : GameEvent()
+    data object GlitchEnd : GameEvent()
 }
 
 /** Retrato imutável da partida, publicado ~15x por segundo para a interface (StateFlow). */
@@ -147,5 +158,12 @@ data class GameState(
     val injetorCooldown: Float = 0f,
     val quanticoActive: Float = 0f,
     val quanticoCooldown: Float = 0f,
-    val capacitorReady: Boolean = false
+    val capacitorReady: Boolean = false,
+    // ---- eventos aleatórios (segundos restantes; 0 = nenhum) e estado dos sistemas
+    val flare: Float = 0f,
+    val signalLeft: Float = 0f,
+    val glitch: Float = 0f,
+    val podsOk: Int = 0,
+    /** Gravidade (1 a 3) da falha ativa de cada sistema, na ordem de SystemId; 0 = operacional. */
+    val systemSeverity: List<Int> = List(8) { 0 }
 )

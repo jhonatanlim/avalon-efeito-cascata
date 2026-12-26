@@ -18,6 +18,7 @@ import br.com.jhonatan.avalon.model.SystemId
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -58,15 +59,53 @@ class HologramRenderer {
         return best
     }
 
+    // ---- câmera do jogador (giro, zoom e deslocamento com o dedo)
+    val cam = HoloCamera()
+
+    // ---- posição na tela de cada sistema (para tocar e ver o estado) e seleção atual
+    private val sysX = FloatArray(SystemId.values().size)
+    private val sysY = FloatArray(SystemId.values().size)
+    private val podX = FloatArray(Balance.POD_COUNT)
+    private val podY = FloatArray(Balance.POD_COUNT)
+
+    /** Sistema destacado com um anel (código de [systemAt]; -1 = nenhum). */
+    var selected = -1
+
+    /**
+     * Qual sistema está sob o dedo? Devolve o ordinal do SystemId, ou 100 + n para a cápsula n; -1 se
+     * nenhum. Os pontos vermelhos de conserto têm prioridade e são testados antes, por [hitTest].
+     */
+    fun systemAt(x: Float, y: Float): Int {
+        var best = -1
+        var bestD = 30f * dens * 30f * dens
+        for (s in SystemId.values()) {
+            if (s == SystemId.CAPSULAS) continue
+            val dx = sysX[s.ordinal] - x
+            val dy = sysY[s.ordinal] - y
+            val d = dx * dx + dy * dy
+            if (d <= bestD) { bestD = d; best = s.ordinal }
+        }
+        for (i in 0 until Balance.POD_COUNT) {
+            val dx = podX[i] - x
+            val dy = podY[i] - y
+            val d = dx * dx + dy * dy
+            if (d <= bestD) { bestD = d; best = 100 + i }
+        }
+        return best
+    }
+
     // ---- objetos reutilizados
     private val path = Path()
     private val sev = IntArray(SystemId.values().size)
-    private val starData = FloatArray(44 * 3).also { a ->
+
+    /** Estrelas em 3 camadas de profundidade: x, y, fase da cintilação, camada (0 longe, 2 perto). */
+    private val starData = FloatArray(STARS * 4).also { a ->
         val r = Random(11)
-        for (i in 0 until 44) {
-            a[i * 3] = r.nextFloat()
-            a[i * 3 + 1] = r.nextFloat()
-            a[i * 3 + 2] = r.nextFloat() * 6.28f
+        for (i in 0 until STARS) {
+            a[i * 4] = r.nextFloat()
+            a[i * 4 + 1] = r.nextFloat()
+            a[i * 4 + 2] = r.nextFloat() * 6.28f
+            a[i * 4 + 3] = if (i < 30) 0f else if (i < 48) 1f else 2f
         }
     }
 
@@ -153,17 +192,18 @@ class HologramRenderer {
         val shx = (Random.nextFloat() - 0.5f) * 2f * shake * density
         val shy = (Random.nextFloat() - 0.5f) * 2f * shake * density
 
-        cx = width * 0.52f + shx
-        cy = height * 0.45f + shy
-        unit = min(width * 0.80f, height * 1.60f) / 2.1f
+        cam.clampPan(width, height)
+        cx = width * HoloCamera.CENTER_X + cam.panX + shx
+        cy = height * HoloCamera.CENTER_Y + cam.panY + shy
+        unit = min(width * 0.80f, height * 1.60f) / 2.1f * cam.zoom
 
-        val yaw = 0.44f + sin(now * 0.22f) * 0.13f
-        val tilt = -0.30f + sin(now * 0.17f) * 0.04f
+        val yaw = 0.44f + sin(now * 0.22f) * 0.13f + cam.yaw
+        val tilt = -0.30f + sin(now * 0.17f) * 0.04f + cam.tilt
         cYaw = cos(yaw); sYaw = sin(yaw)
         cTilt = cos(tilt); sTilt = sin(tilt)
         cRoll = cos(roll); sRoll = sin(roll)
 
-        drawBackdrop(width, height, now)
+        drawBackdrop(width, height, now, roll)
         if (w.clusterEnv > 0.01f) drawCluster(w, now)
         drawShip(w, now)
         drawHeatGlow(now)
@@ -171,6 +211,8 @@ class HologramRenderer {
         drawMeteors(w, now)
         drawImpacts(w)
         drawPods(w, now)
+        recordAnchors()
+        drawSelection(now)
         drawMarkers(w, now)
         if (w.ventFx > 0f) drawVent(w)
         if (boom > 0f) drawExplosion()
@@ -178,15 +220,23 @@ class HologramRenderer {
 
     // ------------------------------------------------------------------ fundo (HUD)
 
-    private fun DrawScope.drawBackdrop(width: Float, height: Float, now: Float) {
-        // estrelas
-        for (i in 0 until 44) {
-            val tw = 0.35f + 0.35f * sin(now * 1.3f + starData[i * 3 + 2])
+    private fun DrawScope.drawBackdrop(width: Float, height: Float, now: Float, roll: Float) {
+        // estrelas em 3 camadas: as de perto andam mais que as de longe (paralaxe). Elas derivam devagar,
+        // balançam com a rotação da nave e acompanham o giro e o deslocamento que o jogador faz.
+        val rs = sin(roll)
+        for (i in 0 until STARS) {
+            val layer = starData[i * 4 + 3]
+            val f = 0.35f + 0.65f * layer / 2f // 0,35 longe ... 1,0 perto
+            val sx = starData[i * 4] + now * 0.0035f * f + rs * 0.012f * f - cam.yaw * 0.07f * f + cam.panX / width * 0.04f * f
+            val sy = starData[i * 4 + 1] + now * 0.0008f * f - cam.tilt * 0.08f * f + cam.panY / height * 0.04f * f
+            val px = (sx - floor(sx)) * width
+            val py = (sy - floor(sy)) * height
+            val tw = 0.35f + 0.35f * sin(now * (1.0f + 0.5f * layer) + starData[i * 4 + 2])
             drawCircle(
-                color = Color.White,
-                radius = (0.8f + (i % 3) * 0.4f) * dens,
-                center = Offset(starData[i * 3] * width, starData[i * 3 + 1] * height),
-                alpha = tw * 0.8f
+                color = if (layer >= 2f) Pal.Ink else Color.White,
+                radius = (0.6f + layer * 0.55f) * dens,
+                center = Offset(px, py),
+                alpha = tw * (0.55f + 0.2f * layer)
             )
         }
         val hudR = min(width, height) * 0.46f
@@ -712,8 +762,10 @@ class HologramRenderer {
         az = sin(ang) * env
     }
 
-    private fun setAnchor(p: MaintPoint) {
-        when (p.system) {
+    private fun setAnchor(p: MaintPoint) = anchor(p.system, p.pod)
+
+    private fun anchor(system: SystemId, pod: Int) {
+        when (system) {
             SystemId.ENERGIA -> { ax = -0.15f; ay = 0.07f; az = 0f }
             SystemId.GRAVIDADE -> { ax = 0f; ay = 0.38f; az = 0f }
             SystemId.SUPORTE_VIDA -> { ax = -0.20f; ay = 0.23f; az = 0f }
@@ -721,8 +773,48 @@ class HologramRenderer {
             SystemId.REATOR -> { ax = 0.78f; ay = 0f; az = 0.23f }
             SystemId.ESCUDO -> { ax = -1.12f; ay = 0f; az = 0f }
             SystemId.COMUNICACOES -> { ax = -0.70f; ay = 0.26f; az = 0f }
-            SystemId.CAPSULAS -> podPos(p.pod)
+            SystemId.CAPSULAS -> podPos(pod)
         }
+    }
+
+    /** Guarda onde cada sistema está na tela agora (para o toque que mostra o estado). */
+    private fun recordAnchors() {
+        for (s in SystemId.values()) {
+            if (s == SystemId.CAPSULAS) continue
+            anchor(s, 0)
+            proj(ax, ay, az)
+            sysX[s.ordinal] = ox
+            sysY[s.ordinal] = oy
+        }
+        for (i in 0 until Balance.POD_COUNT) {
+            podPos(i)
+            proj(ax, ay, az)
+            podX[i] = ox
+            podY[i] = oy
+        }
+    }
+
+    /** Anel girando em volta do sistema que o jogador tocou. */
+    private fun DrawScope.drawSelection(now: Float) {
+        val s = selected
+        if (s < 0) return
+        val x: Float
+        val y: Float
+        if (s >= 100) {
+            val i = (s - 100).coerceIn(0, Balance.POD_COUNT - 1)
+            x = podX[i]; y = podY[i]
+        } else {
+            x = sysX[s.coerceIn(0, sysX.size - 1)]; y = sysY[s.coerceIn(0, sysY.size - 1)]
+        }
+        val r = (13f + 2f * sin(now * 6f)) * dens
+        drawCircle(
+            color = Pal.Cyan, radius = r, center = Offset(x, y), alpha = 0.9f * fade,
+            style = Stroke(
+                width = 1.6f * dens,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f * dens, 4f * dens), now * 30f * dens)
+            )
+        )
+        drawCircle(color = Pal.Cyan, radius = r * 1.7f, center = Offset(x, y), alpha = 0.10f * fade)
     }
 
     /** As 6 cápsulas de hibernação: ciano normal, verde depois de restauradas. */
@@ -831,6 +923,7 @@ class HologramRenderer {
     }
 
     private companion object {
+        const val STARS = 56
         val POD_ARM = intArrayOf(0, 1, 2, 0, 1, 2)
         val POD_X = floatArrayOf(-0.40f, -0.22f, -0.02f, 0.18f, 0.34f, 0.48f)
     }

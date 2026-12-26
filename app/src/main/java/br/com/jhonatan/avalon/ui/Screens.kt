@@ -118,6 +118,8 @@ fun MenuOverlay(
             Mono("• Toque nos PONTOS VERMELHOS do holograma para consertar. O tempo para durante o reparo.", Pal.Ink, 12)
             Mono("• Toque em RESFRIAR antes que o reator exploda. Ventilar gasta energia e aumenta a demanda do escudo.", Pal.Ink, 12)
             Mono("• Cada rotação traz uma chuva de meteoros mais forte que a anterior. Não existe fim: sobreviva!", Pal.Ink, 12)
+            Mono("• Toque num sistema da nave para ver o estado dele. Arraste para girar o holograma, use a pinça para ampliar (ampliado, arraste para mover) e toque duas vezes para voltar.", Pal.Ink, 12)
+            Mono("• De vez em quando algo acontece: erupção solar, sinal de nave à deriva ou falha nos sensores. A IA de bordo avisa e conta a história da viagem.", Pal.Ink, 12)
         }
         if (state.bestScore > 0) {
             Mono(

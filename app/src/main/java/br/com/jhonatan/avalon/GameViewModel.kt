@@ -11,6 +11,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import br.com.jhonatan.avalon.ai.BoardAI
 import br.com.jhonatan.avalon.ai.Line
+import br.com.jhonatan.avalon.ai.Mood
 import br.com.jhonatan.avalon.ai.Narrator
 import br.com.jhonatan.avalon.ai.Priority
 import br.com.jhonatan.avalon.audio.AmbientAudio
@@ -46,6 +47,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import kotlin.math.exp
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -115,6 +117,10 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Intensidade do tremor de tela agora (0 a 1). Lida a cada quadro pela interface. */
     fun shakeLevel(): Float = if (shake > shakeFloor) shake else shakeFloor
+
+    // ---- humor da IA de bordo
+    private var mood = Mood.CALMA
+    private var reliefT = 0f
 
     private val log = ArrayList<LogLine>()
     private var logId = 0L
@@ -239,6 +245,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     /** Batimento do coração com o escudo crítico e trepidação do reator crítico (tato + som). */
     private fun immersion(dt: Float) {
         val w = world
+        updateMood(dt)
         shakeFloor = if (w.heat >= Balance.HEAT_CRIT) 0.14f else 0f
         if (w.shield <= 10f) {
             heartT -= dt
@@ -281,20 +288,14 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         a.master = 1f
         a.heat = w.heat
         a.energy = w.energy / 100f
-        a.storm = w.showerActive
         a.cluster = w.clusterEnv
         a.alarm = when {
             w.heat >= Balance.HEAT_CRIT -> 2
             w.shield <= 10f || w.hull < 25f -> 1
             else -> 0
         }
-        var t = 0.15f + 0.045f * min(w.showerLevel, 8)
-        t += (1f - w.shield / 100f) * 0.35f
-        t += ((w.heat - 50f) / 50f).coerceIn(0f, 1f) * 0.25f
-        t += (1f - w.hull / 100f) * 0.2f
-        if (w.showerActive) t += 0.12f
-        t += w.clusterEnv * 0.15f
-        a.tension = t.coerceIn(0f, 1f)
+        a.tension = w.tension()
+        a.storm = w.showerActive || w.flareT > 0f // a erupção solar também "chia" no ambiente
     }
 
     // ------------------------------------------------------------------ comandos da interface
@@ -420,6 +421,9 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     fun useInjetor() = bankCommand { world.useInjetor() }
     fun useQuantico() = bankCommand { world.useQuantico() }
     fun buyUpgrade(id: UpgradeId) = bankCommand { world.buyUpgrade(id) }
+
+    /** Botão SINAL: responde ao sinal da nave à deriva (só existe durante a janela do evento). */
+    fun respondSignal() = bankCommand { world.respondSignal() }
 
     // ------------------------------------------------------------------ minigames de reparo
 
@@ -574,10 +578,29 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         for (i in evs.indices) {
             val e = evs[i]
             sfx(e)
-            val line = Narrator.narrate(e) ?: continue
+            noteRelief(e)
+            updateMood(0f)
+            val line = Narrator.narrate(e, mood = mood) ?: continue
             say(line)
         }
         evs.clear()
+    }
+
+    /** Notícias boas deixam a IA aliviada por alguns segundos. */
+    private fun noteRelief(e: GameEvent) {
+        val good = when (e) {
+            is GameEvent.ShowerEnd -> e.shield >= 50
+            GameEvent.ClusterExit, GameEvent.FlareEnd, GameEvent.GlitchEnd -> true
+            is GameEvent.RepairDone -> e.remaining == 0
+            is GameEvent.SignalResult -> e.ok
+            else -> false
+        }
+        if (good) reliefT = 14f
+    }
+
+    private fun updateMood(dt: Float) {
+        reliefT = max(0f, reliefT - dt)
+        mood = Mood.of(world.tension(), reliefT > 0f, mood)
     }
 
     private fun sfx(e: GameEvent) {
@@ -617,7 +640,9 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
                 line.text, line.priority,
                 group = line.group, ttlMs = line.ttlMs,
                 interrupt = line.group == "escudo",
-                stale = if (stale == null) null else ({ stale(world.shield) })
+                stale = if (stale == null) null else ({ stale(world.shield) }),
+                rate = if (line.priority == Priority.CRITICAL) 1.15f else mood.rate,
+                pitch = if (line.priority == Priority.CRITICAL) 1.0f else mood.pitch
             )
         }
     }
@@ -645,17 +670,30 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = buildState()
     }
 
+    /** Ruído em degraus (muda ~3x por segundo) para as leituras falsas da falha de sensores. */
+    private fun glitchNoise(slot: Int): Float {
+        var h = (world.elapsed * 3.2f).toInt() * 7919 + slot * 104729
+        h = h xor (h shl 13)
+        h = h xor (h ushr 17)
+        h = h xor (h shl 5)
+        return ((h and 0xFFFF) / 32767.5f) - 1f
+    }
+
     private fun buildState(): GameState {
         val w = displayWorld
+        val glitch = if (phase == Phase.MENU) 0f else w.glitchT
+        // com os sensores falhando, as BARRAS mentem (o holograma e o motor continuam certos)
+        fun shown(v: Float, slot: Int): Float =
+            if (glitch <= 0f) v else (v + glitchNoise(slot) * 30f).coerceIn(3f, 100f)
         val recent = if (log.size <= 6) log.toList() else log.subList(log.size - 6, log.size).toList()
         return GameState(
             phase = phase,
             hasSave = hasSave,
             elapsed = w.elapsed,
-            shield = w.shield,
-            energy = w.energy,
+            shield = shown(w.shield, 1),
+            energy = shown(w.energy, 2),
             heat = w.heat,
-            hull = w.hull,
+            hull = shown(w.hull, 3),
             demand = w.demand.roundToInt(),
             demandTrend = w.demandTrend,
             shieldTrend = w.shieldTrend,
@@ -690,7 +728,16 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
             injetorCooldown = w.injetorCd,
             quanticoActive = w.quanticoT,
             quanticoCooldown = w.quanticoCd,
-            capacitorReady = w.batt[br.com.jhonatan.avalon.model.BatteryId.CAPACITOR.ordinal] >= Balance.CAP_MIN_MANUAL
+            capacitorReady = w.batt[br.com.jhonatan.avalon.model.BatteryId.CAPACITOR.ordinal] >= Balance.CAP_MIN_MANUAL,
+            flare = w.flareT,
+            signalLeft = w.signalT,
+            glitch = glitch,
+            podsOk = w.podRestored.count { it },
+            systemSeverity = SystemId.values().map { s ->
+                var sev = 0
+                for (p in w.failures) if (p.system == s && p.severity > sev) sev = p.severity
+                sev
+            }
         )
     }
 

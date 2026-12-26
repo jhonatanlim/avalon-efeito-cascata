@@ -15,6 +15,7 @@ import br.com.jhonatan.avalon.engine.Balance
 import br.com.jhonatan.avalon.model.GameState
 import br.com.jhonatan.avalon.model.Phase
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.min
@@ -81,7 +82,9 @@ fun ScreenFx(frame: MutableIntState, state: GameState) {
     Canvas(modifier = Modifier.fillMaxSize()) {
         if (frame.intValue < 0) return@Canvas
         val now = SystemClock.uptimeMillis() / 1000f
+        drawFlare(state.flare, now)
         drawAlertEdges(state, now)
+        drawGlitch(state.glitch, now)
         drawCracks(state.hull)
         drawBlackout(state.energy, now)
     }
@@ -104,6 +107,86 @@ private fun DrawScope.drawAlertEdges(st: GameState, now: Float) {
     drawRect(Brush.linearGradient(listOf(red, clear), Offset(w, 0f), Offset(w - band, 0f)), Offset(w - band, 0f), Size(band, h))
     drawRect(Brush.linearGradient(listOf(red, clear), Offset(0f, 0f), Offset(0f, band)), Offset(0f, 0f), Size(w, band))
     drawRect(Brush.linearGradient(listOf(red, clear), Offset(0f, h), Offset(0f, h - band)), Offset(0f, h - band), Size(w, band))
+}
+
+/**
+ * Interferência do holograma (desenhada só em cima do palco): linhas de varredura finas, uma faixa de luz que
+ * desce devagar e, quando a nave sofre (tremor forte, escudo ou casco muito baixos), fendas de imagem em degraus.
+ */
+fun DrawScope.drawInterference(shield: Float, hull: Float, shake: Float, now: Float) {
+    val d = density
+    val step = 3.6f * d
+    var y = 0f
+    while (y < size.height) {
+        drawRect(Pal.Cyan, topLeft = Offset(0f, y), size = Size(size.width, 1f * d), alpha = 0.04f)
+        y += step
+    }
+    // faixa de varredura (cerca de 4,5 s por passagem)
+    val bandH = 30f * d
+    val by = ((now / 4.5f) % 1f) * (size.height + bandH) - bandH
+    drawRect(Pal.Cyan, topLeft = Offset(0f, by), size = Size(size.width, bandH), alpha = 0.05f)
+    drawRect(Pal.Cyan, topLeft = Offset(0f, by + bandH * 0.45f), size = Size(size.width, 1.6f * d), alpha = 0.10f)
+
+    var k = 0f
+    if (shake > 0.25f) k = maxOf(k, (shake - 0.25f) * 1.3f)
+    if (shield < 28f) k = maxOf(k, (28f - shield) / 28f * 0.7f)
+    if (hull < 30f) k = maxOf(k, (30f - hull) / 30f * 0.5f)
+    k = k.coerceIn(0f, 1f)
+    if (k < 0.05f) return
+    val seed = (now * 9f).toInt()
+    val n = 2 + (k * 5f).toInt()
+    for (i in 0 until n) {
+        val q = seed * 41 + i * 11
+        val sy = (noise1(q) * 0.5f + 0.5f) * size.height
+        val sh = (1.5f + 6f * abs(noise1(q + 3))) * d
+        val x0 = (noise1(q + 5) * 0.5f + 0.5f) * size.width * 0.4f
+        val wd = size.width * (0.3f + 0.7f * (noise1(q + 9) * 0.5f + 0.5f))
+        drawRect(Pal.Cyan, topLeft = Offset(x0, sy), size = Size(wd, sh), alpha = 0.07f + 0.13f * k)
+        drawRect(Pal.Red, topLeft = Offset(x0 + 4f * d, sy + 1f * d), size = Size(wd, sh), alpha = 0.04f + 0.07f * k)
+    }
+}
+
+/** Erupção solar: um clarão âmbar que vem do alto da tela, entra e sai devagar e pulsa de leve. */
+private fun DrawScope.drawFlare(left: Float, now: Float) {
+    if (left <= 0f) return
+    val rise = ((Balance.FLARE_SECONDS - left) / 1.8f).coerceIn(0f, 1f)
+    val fall = (left / 1.8f).coerceIn(0f, 1f)
+    val k = min(rise, fall)
+    val pulse = 0.5f + 0.5f * sin(now * 2.6f)
+    val a = k * (0.10f + 0.08f * pulse)
+    drawRect(
+        Brush.verticalGradient(
+            listOf(Color(1f, 0.62f, 0.15f, a * 1.6f), Color(1f, 0.45f, 0.1f, a * 0.5f), Color(1f, 0.45f, 0.1f, 0f)),
+            startY = 0f, endY = size.height * 0.75f
+        ),
+        Offset.Zero, Size(size.width, size.height * 0.75f)
+    )
+}
+
+/** Falha de sensores: fendas de imagem que mudam de lugar cerca de 8 vezes por segundo. */
+private fun DrawScope.drawGlitch(left: Float, now: Float) {
+    if (left <= 0f) return
+    val k = min((Balance.GLITCH_SECONDS - left) / 0.4f, left / 0.6f).coerceIn(0f, 1f)
+    val seed = (now * 8f).toInt()
+    val d = density
+    for (i in 0 until 6) {
+        val n = seed * 31 + i * 7
+        val y = (noise1(n) * 0.5f + 0.5f) * size.height
+        val h = (2f + 9f * kotlin.math.abs(noise1(n + 3))) * d
+        val x0 = (noise1(n + 5) * 0.5f + 0.5f) * size.width * 0.5f
+        val wd = size.width * (0.35f + 0.65f * (noise1(n + 9) * 0.5f + 0.5f))
+        val c = if (i % 3 == 0) Pal.Red else Pal.Cyan
+        drawRect(c, topLeft = Offset(x0, y), size = Size(wd, h), alpha = (0.07f + 0.10f * kotlin.math.abs(noise1(n + 11))) * k)
+    }
+    // "chuvisco" fino por cima
+    for (i in 0 until 26) {
+        val n = seed * 53 + i * 13
+        drawRect(
+            Color.White,
+            topLeft = Offset((noise1(n) * 0.5f + 0.5f) * size.width, (noise1(n + 1) * 0.5f + 0.5f) * size.height),
+            size = Size(3f * d, 1.4f * d), alpha = 0.22f * k
+        )
+    }
 }
 
 private fun DrawScope.drawCracks(hull: Float) {
