@@ -136,6 +136,43 @@ uma nova substitui a anterior, a fala é descartada se o escudo já mudou muito,
 
 ---
 
+## 1g. Voz da IA: Gemini TTS (voz da nuvem) com a voz do sistema de reserva
+
+A IA de bordo pode falar com a voz do **Gemini TTS** (Google), bem mais natural que o `TextToSpeech` do Android. A voz
+padrão é **Aoede** (também há Sulafat, Vindemiatrix e Achernar). Tudo é feito pelo menu **VOZ DA IA** (também na pausa).
+
+**Como ligar**
+1. Pegue uma chave grátis no Google AI Studio (`aistudio.google.com` → *Get API key*).
+2. No jogo: **VOZ DA IA → cole a chave → SALVAR → TESTAR VOZ**. Se o teste falhar, a tela mostra o erro real devolvido pelo Google.
+3. (Opcional) **BAIXAR FALAS**: *Essenciais* (71: escudo, alertas, eventos e chuvas) ou *Todas* (316). Elas ficam no celular
+   e tocam na hora, sem internet e sem gastar o limite de uso do Google.
+
+**A chave NUNCA vai para o código, para este repositório (que é público) nem para o APK.** Ela é digitada no app e fica só nas
+preferências privadas do aparelho (`avalon_voice`, fora do backup do Android). Vai apenas no cabeçalho HTTPS `x-goog-api-key`
+(nunca na URL) e não é escrita em log. Para apagá-la: **REMOVER CHAVE**.
+
+**Como a fala escolhe a voz**
+- Mesma fila por prioridade de antes (CRITICAL passa na frente e corta a fala comum; fala velha é descartada).
+- Fala já baixada → toca na hora. Fala nova → é pedida ao Gemini enquanto espera a vez (e o tempo máximo de espera é curto:
+  900 ms em alerta crítico, 2,2 s em prioridade alta e 3,2 s em fala comum). Passou disso, **aquela fala sai na voz do sistema**.
+- Sem internet, sem chave, chave recusada, limite de uso estourado ou erro do servidor: a IA usa a voz do sistema e **descansa**
+  da nuvem por um tempo (10 min se a chave foi recusada; cresce até 10 min no limite de uso; 15 a 60 s sem rede) para não
+  insistir. Voltou a funcionar, volta sozinha para a voz do Gemini.
+- **Humor**: o estilo pedido ao Gemini muda com CALMA / TENSA / ALIVIADA (e um estilo "urgente" nos alertas críticos), e o
+  tocador ainda ajusta velocidade e tom um pouco (TENSA mais rápida e aguda, ALIVIADA mais lenta). Se só existir baixada a
+  versão calma da fala, ela é reaproveitada e o humor vai só na velocidade e no tom.
+- As 4 falas obrigatórias do escudo continuam **exatamente** iguais ("Escudo em cem por cento", "Escudo em noventa / cinquenta /
+  dez por cento, caindo"; e "subindo" na volta).
+- As falas foram reescritas de forma **menos formal** ("tá", "pra", "a gente", "Segura firme"), em português do Brasil.
+
+**Técnico**: `ai/GeminiTts.kt` (cliente HTTP, Kotlin puro), `ai/MiniJson.kt`, `ai/VoiceCache.kt` (cache em disco, até 120 MB,
+os mais antigos saem primeiro), `ai/CloudVoice.kt`, `ai/PcmPlayer.kt` (AudioTrack), `data/VoiceSettings.kt`, `ui/VoiceScreen.kt`.
+Modelo: `gemini-3.8-flash-tts` pela API *Interactions*; se o servidor responder que não conhece, tenta o formato antigo
+(`generateContent`, `gemini-2.5-flash-preview-tts`) e lembra qual funcionou. O Google Cloud TTS (Neural2-A) **não** foi implementado
+(exige ligar outra API no projeto da chave).
+
+---
+
 ## 2. Requisitos
 
 - **Android Studio** Narwhal 3 Feature Drop (2025.1.3) ou mais novo. (Ele já traz o JDK 17.)
@@ -316,15 +353,16 @@ AvalonCascata/
             ├── GameViewModel.kt         loop do jogo (Choreographer), estado, comandos
             ├── model/                   Models.kt (estados, eventos, sistemas), Format.kt
             ├── engine/                  Balance.kt, GameWorld.kt (simulação), RepairSession.kt (minigames)
-            ├── ai/                      Narrator.kt (falas, humor, história), BoardAI.kt (TextToSpeech + fila de prioridade)
+            ├── ai/                      Narrator.kt (falas, humor, história), BoardAI.kt (fila de prioridade, voz da nuvem + voz do sistema),
+            │                            GeminiTts.kt · MiniJson.kt · VoiceCache.kt (Gemini TTS, Kotlin puro), CloudVoice.kt, PcmPlayer.kt
             ├── audio/                   GameAudio.kt (bips e vibração), SynthCore.kt (sintetizador procedural,
             │                            Kotlin puro), AmbientAudio.kt (toca o sintetizador com AudioTrack)
-            ├── data/GameStore.kt        recorde e partida salva (SharedPreferences)
+            ├── data/                    GameStore.kt (recorde e partida salva), VoiceSettings.kt (chave e voz, só no aparelho)
             └── ui/                      AvalonApp, GameScreen, HologramRenderer, HoloCamera (giro/zoom), Radar, Legend, Icons,
                                          BankIcons (19 ícones vetoriais das baterias/upgrades),
                                          BankUi (faixa de baterias e loja de upgrades),
                                          ScreenFx (alerta vermelho, vidro trincado, blecaute, interferência, erupção),
-                                         RepairOverlay (3 minigames), Screens (início/pausa/fim), Widgets, Palette
+                                         RepairOverlay (3 minigames), Screens (início/pausa/fim), VoiceScreen (voz da IA), Widgets, Palette
 ```
 
 O motor (`model/` + `engine/`) é Kotlin puro, sem dependência do Android.
@@ -390,7 +428,16 @@ Este projeto foi escrito num ambiente **sem acesso ao Google Maven/Android SDK**
   nunca antes da 3ª rotação, mensagens sem repetir, sinal real em 65% dos casos, +2 créditos no sinal real, e o save antigo
   (sem as chaves novas) continua carregando; o equilíbrio de sobrevivência ficou igual ao de antes;
 - a matemática da câmera (giro, zoom em volta dos dedos, limites, deslocamento, reset) foi testada à parte;
+- a voz Gemini foi testada **contra um servidor falso** na própria máquina: corpo dos pedidos, chave só no cabeçalho, leitura do
+  áudio (WAV, PCM cru, estéreo, curto, ausente), normalização de volume, cache em disco, e cada erro (chave recusada, limite de uso
+  com tempo de espera, 404 → formato antigo, 5xx, resposta sem áudio, lentidão, sem rede). As 316 falas fixas foram geradas a partir
+  do próprio narrador e conferidas (sem duplicatas, frases do escudo exatas);
 - XMLs (manifesto, ícone, tema) validados.
+
+**A chamada real ao Gemini NÃO foi testada** (o ambiente não tem a sua chave nem acesso à API): o formato do pedido/resposta
+segue a documentação do Google, mas a documentação de referência da API nova não pôde ser lida por completo. Por isso o botão
+**TESTAR VOZ** mostra o erro exato do Google. Também são desconhecidos o limite de uso grátis do TTS e como a Aoede soa em
+português na prática (o Google a descreve como "leve"; Sulafat é "calorosa" e pode agradar mais).
 
 O que **não** pôde ser provado sem o Gradle: resolução das dependências, empacotamento do APK e o
 visual real nas telas (radar, interferência, estrelas, gestos de toque e a voz com humor só dá para julgar rodando no celular). Se o primeiro build acusar algum erro, é pontual — me mande a mensagem.

@@ -4,6 +4,8 @@ import br.com.jhonatan.avalon.model.ChargeAction
 import br.com.jhonatan.avalon.model.CreditReason
 import br.com.jhonatan.avalon.model.DefeatReason
 import br.com.jhonatan.avalon.model.GameEvent
+import br.com.jhonatan.avalon.model.SystemId
+import br.com.jhonatan.avalon.model.UpgradeId
 import kotlin.random.Random
 
 /** Prioridade da fala. CRITICAL interrompe a fala em andamento; as outras esperam a vez. */
@@ -13,10 +15,17 @@ enum class Priority { NORMAL, HIGH, CRITICAL }
  * Humor da IA de bordo: muda o texto de algumas falas e o jeito de falar (velocidade e tom da voz).
  * CALMA é o padrão; TENSA quando a nave está em perigo; ALIVIADA logo depois de uma boa notícia.
  */
-enum class Mood(val rate: Float, val pitch: Float) {
-    CALMA(1.05f, 0.90f),
-    TENSA(1.20f, 1.00f),
-    ALIVIADA(0.97f, 0.93f);
+enum class Mood(
+    /** Velocidade e tom da voz do sistema (TextToSpeech). */
+    val rate: Float,
+    val pitch: Float,
+    /** Mudança suave de velocidade e tom ao tocar a voz da nuvem (ela já vem no estilo do humor). */
+    val cloudSpeed: Float,
+    val cloudPitch: Float
+) {
+    CALMA(1.05f, 0.90f, 1.00f, 1.00f),
+    TENSA(1.20f, 1.00f, 1.08f, 1.03f),
+    ALIVIADA(0.97f, 0.93f, 0.95f, 0.99f);
 
     companion object {
         /** Com histerese: quem já está tenso só relaxa abaixo de 0.5, para o humor não ficar pulando. */
@@ -55,33 +64,33 @@ object Narrator {
         is GameEvent.ShowerStart -> Line(
             when (mood) {
                 Mood.CALMA ->
-                    "Rotação ${e.rotation} completa. Chuva de meteoros, força ${e.level}. Preparar para o impacto."
+                    "Rotação ${e.rotation} completa. Vem chuva de meteoros, força ${e.level}. Segura firme, engenheiro."
                 Mood.TENSA ->
-                    "Rotação ${e.rotation}. Chuva de meteoros, força ${e.level}, e já estamos no limite. Segurem firme!"
+                    "Rotação ${e.rotation}! Chuva de meteoros, força ${e.level}, e a gente já tá no limite. Segura firme!"
                 Mood.ALIVIADA ->
-                    "Rotação ${e.rotation} completa. Nova chuva, força ${e.level}. Estamos de pé, vamos de novo."
+                    "Rotação ${e.rotation} completa. Vem mais uma chuva, força ${e.level}. A gente tá de pé, bora de novo."
             },
             Priority.HIGH, 1
         )
 
         is GameEvent.ShowerEnd -> Line(
             when {
-                e.shield >= 100 -> "Chuva de meteoros encerrada. Escudo intacto."
-                mood == Mood.TENSA -> "A chuva passou, mas o escudo está ferido. Regenerando o mais rápido que dá."
-                mood == Mood.ALIVIADA -> "Passou! Chuva encerrada. Podem respirar: o escudo já está voltando."
-                else -> "Chuva de meteoros encerrada. Iniciando a regeneração do escudo."
+                e.shield >= 100 -> "A chuva acabou e o escudo tá intacto. Boa!"
+                mood == Mood.TENSA -> "A chuva passou, mas o escudo tá machucado. Tô regenerando o mais rápido que dá."
+                mood == Mood.ALIVIADA -> "Passou! A chuva acabou. Pode respirar, o escudo já tá voltando."
+                else -> "A chuva acabou. Já tô regenerando o escudo."
             },
             Priority.NORMAL, 3
         )
 
         GameEvent.ClusterEnter -> Line(
-            "Atenção: entrando no aglomerado energético. A energia da nave está sendo sugada.",
+            "Atenção, a gente tá entrando no aglomerado de energia. Ele vai sugar a energia da nave.",
             Priority.HIGH, 2
         )
 
         GameEvent.ClusterExit -> Line(
-            if (mood == Mood.ALIVIADA) "Saímos do aglomerado energético. Pronto, a energia está voltando."
-            else "Saímos do aglomerado energético. Energia estabilizando.",
+            if (mood == Mood.ALIVIADA) "Saímos do aglomerado! A energia já tá voltando."
+            else "Saímos do aglomerado. A energia tá se estabilizando.",
             Priority.NORMAL, 3
         )
 
@@ -90,103 +99,103 @@ object Narrator {
         is GameEvent.ShieldMark -> shieldLine(e)
 
         GameEvent.ReactorHot -> Line(
-            if (mood == Mood.TENSA) "Reator esquentando de novo! Ventile o núcleo agora, engenheiro."
-            else "Alerta: reator superaquecendo. Ventile o núcleo.",
+            if (mood == Mood.TENSA) "O reator tá esquentando de novo! Ventila o núcleo agora, engenheiro!"
+            else "Cuidado, o reator tá esquentando demais. Dá uma ventilada no núcleo.",
             Priority.HIGH, 1
         )
 
         GameEvent.ReactorCritical -> Line(
-            "Alerta crítico! Temperatura do reator crítica. Resfrie agora!",
+            "Alerta crítico! O reator tá no limite. Resfria agora!",
             Priority.CRITICAL, 2
         )
 
         GameEvent.EnergyDepleted -> Line(
-            "Energia esgotada. Sistemas em risco.",
+            "Acabou a energia! Os sistemas tão em risco.",
             Priority.HIGH, 2
         )
 
         is GameEvent.MaintSpawned -> if (e.first) Line(
-            "Ponto de manutenção detectado: ${e.system.rotulo}. Toque no ponto vermelho no holograma.",
+            "Achei um ponto de manutenção: ${e.system.rotulo}. Toca no ponto vermelho no holograma.",
             Priority.HIGH, 1
         ) else Line(
             if (mood == Mood.TENSA) pick(
                 rng,
                 "Outra falha! ${e.system.rotulo.replaceFirstChar { it.uppercase() }}.",
-                "Mais uma: ${e.system.rotulo}. A cascata não para.",
-                "Falha em cascata, de novo: ${e.system.rotulo}."
+                "Mais uma: ${e.system.rotulo}. A cascata não para!",
+                "De novo, falha em cascata: ${e.system.rotulo}."
             ) else pick(
                 rng,
                 "Novo ponto de manutenção: ${e.system.rotulo}.",
-                "Falha detectada: ${e.system.rotulo}.",
-                "Atenção, falha em cascata: ${e.system.rotulo}."
+                "Detectei uma falha: ${e.system.rotulo}.",
+                "Olha, falha em cascata: ${e.system.rotulo}."
             ),
             if (e.severity >= 3) Priority.HIGH else Priority.NORMAL, if (e.severity >= 3) 2 else 1
         )
 
         is GameEvent.MaintWorse -> Line(
-            "A falha piorou: ${e.system.rotulo}.",
+            "Essa falha piorou: ${e.system.rotulo}.",
             Priority.NORMAL, 1
         )
 
         is GameEvent.RepairDone -> Line(
             when {
                 e.remaining == 0 && mood == Mood.ALIVIADA ->
-                    "Conserto concluído: ${e.system.rotulo}. Todos os sistemas estáveis. Bom trabalho, engenheiro."
-                e.remaining == 0 -> "Conserto concluído: ${e.system.rotulo}. Todos os sistemas estáveis."
-                mood == Mood.TENSA -> "Conserto concluído: ${e.system.rotulo}. Próximo, rápido!"
-                else -> "Conserto concluído: ${e.system.rotulo}."
+                    "Conserto feito: ${e.system.rotulo}. Tá tudo estável de novo. Bom trabalho, engenheiro!"
+                e.remaining == 0 -> "Conserto feito: ${e.system.rotulo}. Todos os sistemas estáveis."
+                mood == Mood.TENSA -> "Conserto feito: ${e.system.rotulo}. Próximo, rápido!"
+                else -> "Conserto feito: ${e.system.rotulo}."
             },
             Priority.NORMAL, 3
         )
 
         is GameEvent.RepairFailed -> Line(
-            "Falha no reparo. O sistema piorou: ${e.system.rotulo}.",
+            "O reparo não deu certo, e o sistema piorou: ${e.system.rotulo}.",
             Priority.NORMAL, 1
         )
 
         GameEvent.VentUsed -> Line("Ventilando o reator.", Priority.NORMAL, 0, speak = false)
 
         GameEvent.VentDenied -> Line(
-            "Energia insuficiente para ventilar o reator.",
+            "Sem energia pra ventilar o reator!",
             Priority.HIGH, 2
         )
 
         is GameEvent.Milestone -> Line(
             when (mood) {
                 Mood.TENSA -> "${e.minutes} minutos de sobrevivência. Ainda de pé, mas ninguém relaxa."
-                Mood.ALIVIADA -> "${e.minutes} minutos de sobrevivência. A nave está respirando melhor."
-                Mood.CALMA -> "${e.minutes} minutos de sobrevivência. Continue assim, engenheiro."
+                Mood.ALIVIADA -> "${e.minutes} minutos! A nave tá respirando melhor."
+                Mood.CALMA -> "${e.minutes} minutos de sobrevivência. Tá indo bem, engenheiro."
             },
             Priority.NORMAL, 3
         )
 
         is GameEvent.Defeat -> Line(
             when (e.reason) {
-                DefeatReason.REATOR -> "O reator explodiu. A Avalon foi destruída."
-                DefeatReason.CASCO -> "O casco cedeu. A Avalon foi destruída."
+                DefeatReason.REATOR -> "O reator explodiu. A gente perdeu a Avalon."
+                DefeatReason.CASCO -> "O casco cedeu. A gente perdeu a Avalon."
             },
             Priority.CRITICAL, 2
         )
 
         // ---------------------------------------------------------- baterias e upgrades
         is GameEvent.BatteryUnlocked -> Line(
-            "Quarta rotação. A chuva ficou forte de verdade, então liberei o banco de baterias e os " +
-                "upgrades de escudo, nave e reator. Cada chuva vai drenar as baterias: você escolhe se " +
+            "Quarta rotação, e agora a chuva é pra valer. Liberei o banco de baterias e os " +
+                "upgrades de escudo, nave e reator. Cada chuva vai drenar as baterias: você decide se " +
                 "gasta a carga no escudo, no reparo ou guarda pra próxima rotação. " +
                 "Você tem ${creditos(e.credits)} de engenharia pra instalar upgrades.",
             Priority.HIGH, 3
         )
 
         is GameEvent.BankDrained -> Line(
-            if (e.first) "A chuva drenou ${e.lost} de carga das baterias: restam ${e.percent} por cento."
-            else "A chuva drenou ${e.lost} de carga das baterias: restam ${e.percent} por cento. " +
-                "Escolha: gastar no escudo, no reparo ou guardar pra próxima rotação.",
+            if (e.first) "A chuva drenou ${e.lost} de carga das baterias. Restam ${e.percent} por cento."
+            else "A chuva drenou ${e.lost} de carga das baterias. Restam ${e.percent} por cento. " +
+                "Escolhe: gastar no escudo, no reparo ou guardar pra próxima rotação.",
             Priority.NORMAL, if (e.percent < 25) 2 else 1, speak = !e.first
         )
 
         is GameEvent.BatteryCritical -> Line(
-            "Alerta. Baterias em estado crítico, ${e.percent} por cento de carga. " +
-                "Guardem carga ou a próxima chuva derruba o escudo.",
+            "Cuidado! As baterias tão no crítico, ${e.percent} por cento de carga. " +
+                "Guarda carga, senão a próxima chuva derruba o escudo.",
             Priority.HIGH, 2
         )
 
@@ -209,19 +218,19 @@ object Narrator {
         )
 
         is GameEvent.UpgradeDenied -> Line(
-            if (e.locked) "Upgrades liberam na quarta rotação."
-            else "Créditos insuficientes pra ${e.id.nome}. Sobreviva a mais rotações ou conserte pontos vermelhos.",
+            if (e.locked) "Os upgrades só liberam na quarta rotação."
+            else "Faltam créditos pra ${e.id.nome}. Sobrevive a mais rotações ou conserta uns pontos vermelhos.",
             Priority.NORMAL, 1
         )
 
         is GameEvent.DroneRepaired -> Line(
-            "O drone de reparo concluiu um conserto sozinho: ${e.system.rotulo}.",
+            "O drone de reparo resolveu um conserto sozinho: ${e.system.rotulo}.",
             Priority.NORMAL, 3
         )
 
         is GameEvent.SensorWarning -> Line(
-            "Sensores: chuva de meteoros se aproximando na rotação ${e.rotation}. " +
-                "Preparem o escudo e decidam a carga das baterias.",
+            "Os sensores tão avisando: vem chuva de meteoros na rotação ${e.rotation}. " +
+                "Prepara o escudo e decide o que fazer com a carga das baterias.",
             Priority.HIGH, 1
         )
 
@@ -229,50 +238,50 @@ object Narrator {
         is GameEvent.Story -> storyLine(e)
 
         is GameEvent.FlareStart -> Line(
-            "Alerta: erupção solar. O reator vai esquentar e o escudo regenera mais devagar por alguns segundos." +
+            "Alerta: erupção solar! O reator vai esquentar e o escudo regenera mais devagar por uns instantes." +
                 (if (e.solar) " Em compensação, a bateria solar carrega três vezes mais rápido." else ""),
             Priority.HIGH, 1
         )
 
-        GameEvent.FlareEnd -> Line("Erupção solar encerrada. O reator volta ao normal.", Priority.NORMAL, 3)
+        GameEvent.FlareEnd -> Line("A erupção solar passou. O reator tá voltando ao normal.", Priority.NORMAL, 3)
 
         GameEvent.SignalDetected -> Line(
-            "Sinal de uma nave à deriva captado. Toque no botão SINAL para responder em doze segundos. " +
-                "Pode ser salvamento, ou pode ser um eco falso.",
+            "Captei o sinal de uma nave à deriva. Toca em SINAL pra responder, você tem doze segundos. " +
+                "Pode ser um salvamento, ou só um eco falso.",
             Priority.HIGH, 1
         )
 
         is GameEvent.SignalResult -> if (e.ok) Line(
-            "Contato estabelecido! Salvamos suprimentos da nave à deriva: mais dois créditos de engenharia" +
+            "Contato feito! Pegamos suprimentos da nave à deriva: mais dois créditos de engenharia" +
                 (if (e.bank) " e carga extra nas baterias." else "."),
             Priority.HIGH, 3
         ) else Line(
-            "Era um eco falso. Responder custou energia e esquentou o reator.",
+            "Era só um eco falso. Responder gastou energia e esquentou o reator.",
             Priority.HIGH, 2
         )
 
-        GameEvent.SignalLost -> Line("O sinal se perdeu. Talvez fosse só um eco.", Priority.NORMAL, 0)
+        GameEvent.SignalLost -> Line("O sinal se perdeu. Talvez fosse só um eco mesmo.", Priority.NORMAL, 0)
 
         GameEvent.GlitchStart -> Line(
-            "Falha nos sensores: as leituras das barras estão instáveis por alguns segundos. " +
-                "Confie no holograma, não nos números.",
+            "Os sensores tão falhando: as barras vão mentir por alguns segundos. " +
+                "Confia no holograma, não nos números.",
             Priority.HIGH, 1
         )
 
-        GameEvent.GlitchEnd -> Line("Sensores recalibrados. Leituras confiáveis de novo.", Priority.NORMAL, 3)
+        GameEvent.GlitchEnd -> Line("Sensores recalibrados. Pode confiar nas leituras de novo.", Priority.NORMAL, 3)
     }
 
     // ---------------------------------------------------------- história: textos originais
     private val LOGS = arrayOf(
-        "Registro de bordo. A travessia segue, e milhares de passageiros dormem confiando em nós.",
-        "Registro de bordo. Cada rotação é um dia a menos até o destino. Parece pouco, mas é o que nos mantém vivos.",
-        "Registro de bordo. O casco guarda as marcas de todas as chuvas. A Avalon aguenta mais do que parece.",
-        "Registro de bordo. Os sistemas de hibernação continuam estáveis. Lá dentro, ninguém sabe o que enfrentamos.",
-        "Registro de bordo. A poeira desta região do espaço é mais densa que o previsto. Os mapas estavam errados.",
-        "Registro de bordo. Eu nunca me canso, mas entendo por que você precisa de pausas, engenheiro. Respire.",
-        "Registro de bordo. Se esta nave chegar ao destino, será por causa de cada conserto que você fez.",
-        "Registro de bordo. O destino ainda está longe demais para ser visto, mas perto o bastante para continuar.",
-        "Registro de bordo. Faz tempo que passamos por tanta coisa sem perder o rumo. Orgulho é a palavra, se eu pudesse usá-la."
+        "Registro de bordo. A viagem segue, e milhares de pessoas dormem confiando na gente.",
+        "Registro de bordo. Cada rotação é um dia a menos até o destino. Parece pouco, mas é o que mantém a gente vivo.",
+        "Registro de bordo. O casco guarda as marcas de cada chuva. A Avalon aguenta mais do que parece.",
+        "Registro de bordo. A hibernação segue estável. Lá dentro, ninguém faz ideia do que a gente tá enfrentando.",
+        "Registro de bordo. A poeira por aqui é bem mais densa do que o previsto. Os mapas estavam errados.",
+        "Registro de bordo. Eu nunca me canso, mas entendo que você precise de pausas, engenheiro. Respira um pouco.",
+        "Registro de bordo. Se esta nave chegar ao destino, vai ser por causa de cada conserto que você fez.",
+        "Registro de bordo. O destino ainda tá longe demais pra ver, mas perto o bastante pra gente continuar.",
+        "Registro de bordo. Faz tempo que a gente passa por tanta coisa sem perder o rumo. Se eu pudesse sentir orgulho, seria isso."
     )
 
     private val PODS = arrayOf(
@@ -338,16 +347,16 @@ object Narrator {
 
     private fun chargeLine(e: GameEvent.ChargeUsed): Line = when (e.action) {
         ChargeAction.ESCUDO ->
-            if (e.ok) Line("Carga das baterias desviada pro escudo. Regeneração acelerada.", Priority.NORMAL, 3)
-            else Line("Carga insuficiente nas baterias pra reforçar o escudo.", Priority.NORMAL, 1)
+            if (e.ok) Line("Desviei a carga das baterias pro escudo. Regeneração acelerada.", Priority.NORMAL, 3)
+            else Line("Não tem carga suficiente nas baterias pra reforçar o escudo.", Priority.NORMAL, 1)
 
         ChargeAction.REPARO ->
-            if (!e.ok) Line("Carga insuficiente nas baterias pra reparar.", Priority.NORMAL, 1)
+            if (!e.ok) Line("Não tem carga suficiente nas baterias pra reparar.", Priority.NORMAL, 1)
             else if (e.system != null) Line(
-                "Carga das baterias usada no reparo: conserto concluído em ${e.system.rotulo}, sem precisar do minigame.",
+                "Usei a carga das baterias no reparo: conserto feito em ${e.system.rotulo}, sem precisar do minigame.",
                 Priority.NORMAL, 3
             ) else Line(
-                "Nenhum ponto vermelho. Carga das baterias usada pra reforçar o casco e a energia da nave.",
+                "Nenhum ponto vermelho. Usei a carga pra reforçar o casco e a energia da nave.",
                 Priority.NORMAL, 3
             )
 
@@ -360,28 +369,115 @@ object Narrator {
         ChargeAction.ECONOMIA_OFF -> Line("Modo economia desligado. Carga liberada pra gastar.", Priority.NORMAL, 0)
 
         ChargeAction.CAPACITOR_AUTO -> Line(
-            "Escudo quase caindo: o capacitor de emergência descarregou sozinho e segurou a proa.",
+            "Quase que o escudo cai! O capacitor de emergência descarregou sozinho e segurou a proa.",
             Priority.HIGH, 3
         )
 
         ChargeAction.CAPACITOR_MANUAL ->
-            if (e.ok) Line("Capacitor de emergência disparado na mão: descarga instantânea no escudo.", Priority.NORMAL, 3)
+            if (e.ok) Line("Capacitor de emergência disparado: descarga instantânea no escudo.", Priority.NORMAL, 3)
             else Line("O capacitor ainda não tem carga suficiente.", Priority.NORMAL, 1)
 
         ChargeAction.INJETOR ->
             if (e.ok) Line(
-                "Injetor ativado: energia dobrada e baterias carregando o dobro por dezoito segundos. " +
-                    "Atenção, o reator vai esquentar muito.",
+                "Injetor ligado: energia dobrada e baterias carregando o dobro por dezoito segundos. " +
+                    "Cuidado, o reator vai esquentar muito.",
                 Priority.HIGH, 1
-            ) else Line("O injetor ainda está recarregando.", Priority.NORMAL, 1)
+            ) else Line("O injetor ainda tá recarregando.", Priority.NORMAL, 1)
 
         ChargeAction.QUANTICO ->
             if (e.ok) Line(
-                "Núcleo quântico ativado: energia infinita e escudo reforçado por dezesseis segundos. " +
-                    "O banco de baterias fica intacto nesse período.",
+                "Núcleo quântico ligado: energia infinita e escudo reforçado por dezesseis segundos. " +
+                    "As baterias ficam intactas nesse tempo.",
                 Priority.HIGH, 3
-            ) else Line("O núcleo quântico ainda está recarregando.", Priority.NORMAL, 1)
+            ) else Line("O núcleo quântico ainda tá recarregando.", Priority.NORMAL, 1)
     }
 
     private fun pick(rng: Random, vararg options: String): String = options[rng.nextInt(options.size)]
+
+    // ---------------------------------------------------------- falas fixas para baixar no celular
+    /**
+     * As falas que se repetem e vale a pena deixar prontas no aparelho (o botão "baixar falas" da voz da nuvem),
+     * na ordem de importância: escudo, alertas, eventos aleatórios, chuvas, história, manutenção e o resto.
+     * Gerada a partir do próprio [narrate], então os textos são exatamente os que o jogo vai falar.
+     * Falas que não mudam com o humor entram só no estilo calmo (nos outros humores a voz calma é reaproveitada).
+     * Com [sections] = 4 vêm só as essenciais (escudo, alertas, eventos aleatórios e chuvas).
+     */
+    fun packLines(sections: Int = 7): List<PackLine> {
+        val out = LinkedHashMap<String, PackLine>()
+        val all = Mood.values().toList()
+
+        fun add(e: GameEvent, seeds: Int = 1, alsoTense: Boolean = false) {
+            val byMood = ArrayList<Pair<Mood, Line>>()
+            for (m in all) for (sd in 0 until seeds) {
+                val l = narrate(e, Random(sd), m) ?: continue
+                if (l.speak) byMood.add(m to l)
+            }
+            if (byMood.isEmpty()) return
+            val agnostic = byMood.map { it.second.text }.toSet().size == byMood.size / all.size &&
+                byMood.all { (m, l) -> byMood.any { it.second.text == l.text && it.first != m } }
+            for ((m, l) in byMood) {
+                val moodForStyle = if (agnostic && !(alsoTense && m == Mood.TENSA)) Mood.CALMA else m
+                if (agnostic && m != Mood.CALMA && !(alsoTense && m == Mood.TENSA)) continue
+                val style = VoiceStyle.of(moodForStyle, l.priority)
+                out.putIfAbsent(l.text + "|" + style.tag, PackLine(l.text, style))
+            }
+        }
+
+        // 1. escudo
+        add(GameEvent.ShieldMark(100, false))
+        for (p in intArrayOf(90, 50, 10)) add(GameEvent.ShieldMark(p, true), alsoTense = true)
+        for (p in intArrayOf(90, 50, 10)) add(GameEvent.ShieldMark(p, false))
+        // 2. alertas
+        add(GameEvent.ReactorCritical)
+        add(GameEvent.Defeat(DefeatReason.REATOR))
+        add(GameEvent.Defeat(DefeatReason.CASCO))
+        add(GameEvent.EnergyDepleted)
+        add(GameEvent.VentDenied)
+        add(GameEvent.ClusterEnter)
+        add(GameEvent.ClusterExit)
+        add(GameEvent.ReactorHot)
+        // 3. eventos aleatórios
+        add(GameEvent.FlareStart(true))
+        add(GameEvent.FlareStart(false))
+        add(GameEvent.FlareEnd)
+        add(GameEvent.SignalDetected)
+        add(GameEvent.SignalResult(ok = true, bank = true))
+        add(GameEvent.SignalResult(ok = true, bank = false))
+        add(GameEvent.SignalResult(ok = false, bank = true))
+        add(GameEvent.SignalLost)
+        add(GameEvent.GlitchStart)
+        add(GameEvent.GlitchEnd)
+        // 4. chuvas
+        for (r in 1..12) add(GameEvent.ShowerStart(r, r))
+        add(GameEvent.ShowerEnd(3, 100))
+        add(GameEvent.ShowerEnd(3, 70))
+        if (sections < 5) return out.values.toList()
+        // 5. história
+        for (i in 0 until LOGS.size) add(GameEvent.Story(0, i))
+        for (i in 0 until PODS.size) add(GameEvent.Story(1, i))
+        // 6. manutenção
+        for (s in SystemId.values()) add(GameEvent.MaintSpawned(s, 1, first = true))
+        for (s in SystemId.values()) add(GameEvent.MaintSpawned(s, 1, first = false), seeds = 6)
+        for (s in SystemId.values()) {
+            add(GameEvent.RepairDone(s, 0))
+            add(GameEvent.RepairDone(s, 1))
+            add(GameEvent.MaintWorse(s))
+            add(GameEvent.RepairFailed(s))
+            add(GameEvent.DroneRepaired(s))
+        }
+        // 7. o resto
+        for (m in 1..8) add(GameEvent.Milestone(m))
+        for (a in ChargeAction.values()) {
+            add(GameEvent.ChargeUsed(a, true, SystemId.ENERGIA))
+            add(GameEvent.ChargeUsed(a, true, null))
+            add(GameEvent.ChargeUsed(a, false, null))
+        }
+        for (u in UpgradeId.values()) {
+            add(GameEvent.UpgradeBought(u))
+            add(GameEvent.UpgradeDenied(u, locked = false))
+        }
+        add(GameEvent.UpgradeDenied(UpgradeId.values()[0], locked = true))
+        for (r in 2..10) add(GameEvent.SensorWarning(r))
+        return out.values.toList()
+    }
 }

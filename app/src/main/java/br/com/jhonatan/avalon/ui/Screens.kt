@@ -34,7 +34,7 @@ import br.com.jhonatan.avalon.update.UpdateState
 
 /** Painel escuro por cima do jogo; bloqueia os toques no que está embaixo. */
 @Composable
-private fun Scrim(content: @Composable ColumnScope.() -> Unit) {
+internal fun Scrim(content: @Composable ColumnScope.() -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -95,7 +95,8 @@ fun MenuOverlay(
     update: UpdateState,
     onStart: () -> Unit,
     onContinue: () -> Unit,
-    onUpdate: () -> Unit
+    onUpdate: () -> Unit,
+    onVoice: () -> Unit
 ) {
     Scrim {
         Text(
@@ -149,19 +150,23 @@ fun MenuOverlay(
             enabled = update !is UpdateState.Checking && update !is UpdateState.Downloading,
             onClick = onUpdate
         )
+
+        // ---- voz da IA de bordo
+        GameButton("VOZ DA IA", Pal.Violet, Modifier.fillMaxWidth(), onClick = onVoice)
     }
 }
 
 // ---------------------------------------------------------------------- pausa
 
 @Composable
-fun PauseOverlay(onResume: () -> Unit, onRestart: () -> Unit, onMenu: () -> Unit) {
+fun PauseOverlay(onResume: () -> Unit, onRestart: () -> Unit, onMenu: () -> Unit, onVoice: () -> Unit) {
     Scrim {
         Mono("PAUSADO", Pal.Cyan, 28, bold = true, spacing = 8f, align = TextAlign.Center)
         Mono("A simulação está parada. A IA de bordo continua de prontidão.", Pal.Muted, 12, align = TextAlign.Center)
         Spacer(modifier = Modifier.height(6.dp))
         GameButton("RETOMAR", Pal.Green, Modifier.fillMaxWidth(), filled = true, onClick = onResume)
         GameButton("REINICIAR", Pal.Amber, Modifier.fillMaxWidth(), onClick = onRestart)
+        GameButton("VOZ DA IA", Pal.Violet, Modifier.fillMaxWidth(), onClick = onVoice)
         GameButton("MENU PRINCIPAL", Pal.Muted, Modifier.fillMaxWidth(), onClick = onMenu)
     }
 }

@@ -12,7 +12,9 @@ import androidx.lifecycle.viewModelScope
 import br.com.jhonatan.avalon.ai.BoardAI
 import br.com.jhonatan.avalon.ai.Line
 import br.com.jhonatan.avalon.ai.Mood
+import br.com.jhonatan.avalon.ai.GeminiTts
 import br.com.jhonatan.avalon.ai.Narrator
+import br.com.jhonatan.avalon.ai.PackLine
 import br.com.jhonatan.avalon.ai.Priority
 import br.com.jhonatan.avalon.audio.AmbientAudio
 import br.com.jhonatan.avalon.audio.GameAudio
@@ -38,6 +40,7 @@ import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -117,6 +120,166 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Intensidade do tremor de tela agora (0 a 1). Lida a cada quadro pela interface. */
     fun shakeLevel(): Float = if (shake > shakeFloor) shake else shakeFloor
+
+    // ---- tela "VOZ DA IA" (voz da nuvem: chave, teste, falas baixadas)
+    var voiceOpen by mutableStateOf(false)
+        private set
+    var voiceHasKey by mutableStateOf(false)
+        private set
+    var voiceKeyMasked by mutableStateOf("")
+        private set
+    var voiceName by mutableStateOf("Aoede")
+        private set
+    var voiceCloudOn by mutableStateOf(true)
+        private set
+    var voiceBusy by mutableStateOf(false)
+        private set
+    var voiceMsg by mutableStateOf("")
+        private set
+    var voiceMsgOk by mutableStateOf(true)
+        private set
+    var voiceStatus by mutableStateOf("")
+        private set
+    var packRunning by mutableStateOf(false)
+        private set
+    var packDone by mutableIntStateOf(0)
+        private set
+    var packTotal by mutableIntStateOf(0)
+        private set
+    var packReady by mutableIntStateOf(0)
+        private set
+
+    /** Todas as falas fixas que dá para baixar, e só as essenciais (escudo, alertas, eventos e chuvas). */
+    val packAll: List<PackLine> by lazy { Narrator.packLines() }
+    val packEssential: List<PackLine> by lazy { Narrator.packLines(4) }
+    val voiceChoices: List<Pair<String, String>> = GeminiTts.VOICES
+
+    private var voicePoll: Job? = null
+
+    fun openVoice() {
+        voiceMsg = ""
+        voiceOpen = true
+        refreshVoice(count = true)
+        voicePoll?.cancel()
+        voicePoll = viewModelScope.launch {
+            while (isActive && voiceOpen) {
+                delay(1000L)
+                refreshVoice(count = false)
+            }
+        }
+    }
+
+    fun closeVoice() {
+        voiceOpen = false
+        voicePoll?.cancel()
+        ai.silence()
+    }
+
+    /** Relê o estado da voz da nuvem. [count] recontar as falas prontas (mais pesado: só quando algo muda). */
+    private fun refreshVoice(count: Boolean) {
+        val c = ai.cloud
+        val set = c.settings
+        voiceHasKey = set.hasKey
+        voiceKeyMasked = if (set.hasKey) set.maskedKey() else ""
+        voiceName = set.voice
+        voiceCloudOn = set.enabled
+        packRunning = c.packRunning
+        voiceStatus = if (set.hasKey && set.enabled) c.status else ""
+        if (count) packReady = packAll.count { c.hasCached(it.text, it.style) }
+    }
+
+    private fun voiceNote(text: String, ok: Boolean) {
+        voiceMsg = text
+        voiceMsgOk = ok
+    }
+
+    /** Guarda a chave do Google AI Studio SÓ neste aparelho (nunca vai para o código nem para o repositório). */
+    fun saveVoiceKey(raw: String) {
+        val k = raw.trim().trim('"', '\'').filter { !it.isWhitespace() }
+        when {
+            k.length < 20 -> voiceNote("Isso não parece uma chave do Google AI Studio (muito curta). Confira se copiou inteira.", false)
+            k.length > 200 -> voiceNote("Isso é grande demais para ser uma chave. Cole só a chave.", false)
+            else -> {
+                ai.cloud.settings.apiKey = k
+                ai.cloud.settings.enabled = true
+                ai.cloud.resetCooldown()
+                voiceNote("Chave guardada neste celular. Toque em TESTAR VOZ para conferir.", true)
+                refreshVoice(count = true)
+            }
+        }
+    }
+
+    fun removeVoiceKey() {
+        ai.silence()
+        ai.cloud.cancelPack()
+        ai.cloud.settings.clearKey()
+        ai.cloud.resetCooldown()
+        voiceNote("Chave apagada deste celular. A IA volta para a voz do sistema.", true)
+        refreshVoice(count = true)
+    }
+
+    fun chooseVoice(name: String) {
+        if (name == ai.cloud.settings.voice) return
+        ai.cloud.settings.voice = name
+        voiceNote("Voz trocada para $name. Toque em TESTAR VOZ para ouvir.", true)
+        refreshVoice(count = true)
+    }
+
+    fun setCloudOn(on: Boolean) {
+        ai.cloud.settings.enabled = on
+        if (!on) ai.silence()
+        voiceNote(if (on) "Voz Gemini ligada." else "Voz Gemini desligada: a IA usa a voz do sistema.", true)
+        refreshVoice(count = false)
+    }
+
+    fun testVoice() {
+        if (voiceBusy) return
+        voiceBusy = true
+        voiceNote("Pedindo a voz ao Gemini…", true)
+        ai.testVoice { ok, msg ->
+            voiceBusy = false
+            voiceNote(if (ok) "Deu certo! $msg" else msg, ok)
+            refreshVoice(count = true)
+        }
+    }
+
+    fun downloadPack(essentialOnly: Boolean) {
+        val c = ai.cloud
+        if (c.packRunning) return
+        if (!c.settings.hasKey) {
+            voiceNote("Cole a chave da API primeiro.", false)
+            return
+        }
+        c.resetCooldown()
+        val lines = if (essentialOnly) packEssential else packAll
+        packDone = 0
+        packTotal = lines.size
+        packRunning = true
+        voiceNote("Baixando ${lines.size} falas, uma por vez. Pode sair desta tela: continua em segundo plano.", true)
+        c.downloadPack(
+            lines,
+            onProgress = { done, total ->
+                packDone = done
+                packTotal = total
+            },
+            onFinish = { msg ->
+                packRunning = false
+                voiceNote(msg, !msg.startsWith("Parou"))
+                refreshVoice(count = true)
+            }
+        )
+    }
+
+    fun cancelPack() {
+        ai.cloud.cancelPack()
+        voiceNote("Cancelando…", true)
+    }
+
+    fun clearVoiceCache() {
+        ai.cloud.clearCache()
+        voiceNote("Falas baixadas apagadas do celular.", true)
+        refreshVoice(count = true)
+    }
 
     // ---- humor da IA de bordo
     private var mood = Mood.CALMA
@@ -274,7 +437,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         if (!ambientOn) return
         val a = ambient.params
         val w = world
-        a.duck = if (repair != null || shopOpen) 0.45f else 1f
+        a.duck = if (repair != null || shopOpen) 0.45f else if (ai.speaking) 0.7f else 1f
         if (phase == Phase.EXPLODINDO) {
             // a nave "morre": zumbido cai de tom, sem alarme, e tudo some com a explosão
             a.master = (1f - w.boom).coerceIn(0f, 1f)
@@ -642,7 +805,8 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
                 interrupt = line.group == "escudo",
                 stale = if (stale == null) null else ({ stale(world.shield) }),
                 rate = if (line.priority == Priority.CRITICAL) 1.15f else mood.rate,
-                pitch = if (line.priority == Priority.CRITICAL) 1.0f else mood.pitch
+                pitch = if (line.priority == Priority.CRITICAL) 1.0f else mood.pitch,
+                mood = mood
             )
         }
     }
@@ -745,6 +909,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         saveNow()
         loop?.cancel()
         updateJob?.cancel()
+        voicePoll?.cancel()
         ai.shutdown()
         ambient.release()
         audio.release()
