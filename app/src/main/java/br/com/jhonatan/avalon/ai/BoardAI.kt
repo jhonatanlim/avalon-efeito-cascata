@@ -57,7 +57,7 @@ class BoardAI(context: Context) {
 
     /** A voz da nuvem (chave, cache, estado). */
     val cloud = CloudVoice(app)
-    private val player = PcmPlayer()
+    private val player = PcmPlayer(context.applicationContext)
 
     /** false se o aparelho não tem voz em português (a IA continua escrevendo no registro). */
     var voiceAvailable = true
@@ -157,7 +157,7 @@ class BoardAI(context: Context) {
         }
 
         // Já começa a buscar a voz da nuvem desta fala enquanto ela espera a vez.
-        if (cloud.usable && queue.size <= 3) prefetch(item)
+        if (cloud.usable && cloud.slotFree && queue.size <= 3) prefetch(item)
         pump()
     }
 
@@ -191,8 +191,9 @@ class BoardAI(context: Context) {
             val clip = cloud.cached(item.text, style)
                 ?: (if (style != VoiceStyle.CALMA) cloud.cached(item.text, VoiceStyle.CALMA) else null)
             if (clip != null && playClip(item, clip, now)) return true
-            if (clip == null) {
-                // ainda não existe: busca e espera um pouco; se demorar, a voz do sistema assume
+            // ainda não existe: só vale esperar a nuvem se já está sendo buscada ou se há vaga no ritmo do Google
+            if (clip == null && (cloud.inFlight(item.text, style) || cloud.slotFree)) {
+                // busca e espera um pouco; se demorar, a voz do sistema assume
                 current = item
                 currentSince = now
                 item.waiting = true
@@ -285,7 +286,11 @@ class BoardAI(context: Context) {
                 done(false, msg)
             } else {
                 val ok = player.play(clip, 1f, 1f) { }
-                done(ok, if (ok) msg else "O áudio chegou, mas o aparelho não conseguiu tocar.")
+                done(
+                    ok,
+                    if (ok) "$msg Tocando: ${clip.rate} Hz, ${"%.1f".format(clip.durationMs / 1000f)} s."
+                    else "O áudio chegou, mas o aparelho não conseguiu tocar. Motivo: ${player.lastError}"
+                )
             }
         }
     }

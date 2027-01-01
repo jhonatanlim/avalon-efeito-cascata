@@ -18,16 +18,14 @@ class CloudVoice(context: Context) {
     private val app = context.applicationContext
     val settings = VoiceSettings(app)
     private val cache = VoiceCache(File(app.cacheDir, "voz"))
-    private val api = GeminiTts()
+    private val api = GeminiTts().also { it.useMode(settings.apiMode) }
+    private val gate = RateGate.shared
     private val pool = Executors.newFixedThreadPool(2)
     private val main = Handler(Looper.getMainLooper())
 
     private val waiting = HashMap<String, MutableList<(Clip?) -> Unit>>() // só na thread principal
     @Volatile private var coolUntil = 0L
     private var failures = 0
-    @Volatile private var packCancel = false
-    @Volatile var packRunning = false
-        private set
 
     /** Texto para a tela de configuração: o que a voz da nuvem está fazendo agora. */
     @Volatile var status: String = ""
@@ -55,6 +53,12 @@ class CloudVoice(context: Context) {
 
     fun clearCache() = cache.clear()
 
+    /** Há vaga no ritmo de pedidos (o plano grátis aceita poucos por minuto; o download das falas usa a mesma fila). */
+    val slotFree: Boolean get() = gate.waitMs() == 0L
+
+    /** Esta fala já está sendo buscada (um pedido só atende todo mundo que espera por ela). */
+    fun inFlight(text: String, style: VoiceStyle): Boolean = waiting.containsKey(cache.key(settings.voice, style, text))
+
     /** Esquece o "descanso" depois de um erro (chave nova, botão de testar). */
     fun resetCooldown() {
         coolUntil = 0L
@@ -65,13 +69,18 @@ class CloudVoice(context: Context) {
      * Garante que a fala está no aparelho. Se já está, responde na hora; se não, busca em segundo plano.
      * [cb] recebe o áudio, ou null se falhou. Vários pedidos da mesma fala viram uma busca só.
      */
-    fun fetch(text: String, style: VoiceStyle, cb: (Clip?) -> Unit) {
+    fun fetch(text: String, style: VoiceStyle, force: Boolean = false, cb: (Clip?) -> Unit) {
         val voice = settings.voice
         val key = cache.key(voice, style, text)
         cache.get(key)?.let { cb(it); return }
         val list = waiting[key]
         if (list != null) {
             list.add(cb)
+            return
+        }
+        // sem vaga no ritmo do Google (ou o download das falas está usando): nem tenta, a voz do sistema cobre
+        if (force) gate.claim(settings.intervalMs) else if (!gate.tryAcquire(settings.intervalMs)) {
+            main.post { cb(null) }
             return
         }
         waiting[key] = arrayListOf(cb)
@@ -101,6 +110,7 @@ class CloudVoice(context: Context) {
         failures = 0
         coolUntil = 0L
         online = true
+        if (settings.apiMode != api.mode) settings.apiMode = api.mode
         status = "Voz da nuvem funcionando (${settings.voice}, ${api.modeName})."
     }
 
@@ -111,11 +121,15 @@ class CloudVoice(context: Context) {
         val waitMs = when (f.kind) {
             TtsError.NO_KEY, TtsError.AUTH -> 10 * 60_000L
             TtsError.QUOTA -> maxOf(f.retryAfterMs, minOf(30_000L shl (failures - 1).coerceAtMost(5), 10 * 60_000L))
+            TtsError.QUOTA_DAY -> 30 * 60_000L
+            TtsError.THROTTLED -> 5_000L
             TtsError.OFFLINE, TtsError.TIMEOUT -> 15_000L * failures.coerceAtMost(4)
             TtsError.SERVER -> 30_000L
             TtsError.NOT_FOUND, TtsError.BAD_REQUEST, TtsError.BAD_RESPONSE -> 45_000L * failures.coerceAtMost(4)
         }
         coolUntil = now + waitMs
+        // o download das falas também espera: ninguém insiste enquanto o Google pede calma
+        if (f.kind == TtsError.QUOTA || f.kind == TtsError.QUOTA_DAY) gate.blockFor(waitMs + 1_500L)
         status = f.message + " Usando a voz do sistema por ${(waitMs / 1000L).coerceAtLeast(1L)} s."
     }
 
@@ -126,76 +140,12 @@ class CloudVoice(context: Context) {
     fun test(text: String, done: (Clip?, String) -> Unit) {
         resetCooldown()
         cache.delete(cache.key(settings.voice, VoiceStyle.CALMA, text))
-        fetch(text, VoiceStyle.CALMA) { clip ->
+        fetch(text, VoiceStyle.CALMA, force = true) { clip ->
             done(clip, if (clip != null) status else status.ifBlank { "Não deu certo." })
         }
     }
 
-    /**
-     * Baixa [lines] uma de cada vez (com uma pausa entre os pedidos para respeitar os limites do Google). Para
-     * sozinho se a chave for recusada, a internet cair ou o limite de uso estourar; o que já baixou fica guardado.
-     */
-    fun downloadPack(lines: List<PackLine>, onProgress: (done: Int, total: Int) -> Unit, onFinish: (String) -> Unit) {
-        if (packRunning) return
-        packRunning = true
-        packCancel = false
-        val voice = settings.voice
-        val apiKey = settings.apiKey
-        Thread {
-            api.apiKey = apiKey
-            api.voice = voice
-            var done = 0
-            var errors = 0
-            var downloaded = 0
-            var stop: String? = null
-            for (line in lines) {
-                if (packCancel) { stop = "Parei a pedido seu."; break }
-                val key = cache.key(voice, line.style, line.text)
-                if (!cache.has(key)) {
-                    when (val r = api.synthesize(line.text, line.style)) {
-                        is TtsResult.Ok -> {
-                            cache.put(key, Clip(GeminiTts.normalize(r.pcm), r.rate))
-                            downloaded++
-                        }
-                        is TtsResult.Fail -> when (r.kind) {
-                            TtsError.AUTH, TtsError.NO_KEY -> { stop = r.message; }
-                            TtsError.QUOTA -> { stop = r.message + " O que já baixou fica guardado; tente de novo mais tarde." }
-                            TtsError.OFFLINE, TtsError.TIMEOUT -> { stop = r.message }
-                            else -> { errors++; if (errors >= 6) stop = "Muitos erros seguidos: ${r.message}" }
-                        }
-                    }
-                    if (stop != null) break
-                    try {
-                        Thread.sleep(PACK_GAP_MS)
-                    } catch (e: InterruptedException) {
-                        stop = "Interrompido."
-                        break
-                    }
-                }
-                done++
-                main.post { onProgress(done, lines.size) }
-            }
-            val total = lines.size
-            val msg = stop?.let { "Parou em $done de $total. $it" }
-                ?: "Pronto: as $total falas fixas estão no celular ($downloaded novas)."
-            packRunning = false
-            main.post {
-                onProgress(done, total)
-                onFinish(msg)
-            }
-        }.start()
-    }
-
-    fun cancelPack() {
-        packCancel = true
-    }
-
     fun shutdown() {
-        packCancel = true
         pool.shutdownNow()
-    }
-
-    private companion object {
-        const val PACK_GAP_MS = 700L
     }
 }

@@ -144,8 +144,21 @@ padrão é **Aoede** (também há Sulafat, Vindemiatrix e Achernar). Tudo é fei
 **Como ligar**
 1. Pegue uma chave grátis no Google AI Studio (`aistudio.google.com` → *Get API key*).
 2. No jogo: **VOZ DA IA → cole a chave → SALVAR → TESTAR VOZ**. Se o teste falhar, a tela mostra o erro real devolvido pelo Google.
-3. (Opcional) **BAIXAR FALAS**: *Essenciais* (71: escudo, alertas, eventos e chuvas) ou *Todas* (316). Elas ficam no celular
-   e tocam na hora, sem internet e sem gastar o limite de uso do Google.
+3. (Recomendado) **ESSENCIAIS** (71 falas: escudo, alertas, eventos e chuvas) ou **TODAS** (316). Um toque só: elas ficam no
+   celular e tocam na hora, sem internet e sem gastar o limite de uso do Google. Veja "Download automático" abaixo.
+
+**Download automático das falas.** O plano grátis do Google aceita poucos pedidos por minuto (3). O app pede **uma fala a cada
+21 s** (20 s + 1 s de folga) e não precisa de novos toques:
+- se o Google responde "devagar" (429), ele **espera e repete a mesma fala**; se a internet cai, espera e tenta de novo; só para de
+  vez se a chave for recusada, se o limite **do dia** acabar ou se o erro persistir (o que já baixou fica guardado);
+- continua com a tela apagada ou com o app em segundo plano (serviço em primeiro plano com notificação de progresso e botão
+  PARAR; no Android 13+ o app pede licença para a notificação, mas o download roda mesmo se você negar);
+- a meta (essenciais/todas) fica guardada: se o app fechar no meio, **retoma sozinho** na próxima vez que for aberto
+  (depois de um limite do dia, só após 3 h);
+- **cede a vez enquanto você joga**: as falas pedidas ao vivo dividem a mesma fila de vagas por minuto, então durante a partida
+  o download fica em pausa ("Pausado enquanto você joga") e volta quando você pausa ou sai;
+- **RITMO**: 3 / 10 / 30 pedidos por minuto. Deixe em 3 no plano grátis; só suba se a sua chave tem plano pago.
+Tempo estimado no grátis: ~22 min para as essenciais e ~1 h 45 min para todas (a tela mostra quanto falta).
 
 **A chave NUNCA vai para o código, para este repositório (que é público) nem para o APK.** Ela é digitada no app e fica só nas
 preferências privadas do aparelho (`avalon_voice`, fora do backup do Android). Vai apenas no cabeçalho HTTPS `x-goog-api-key`
@@ -153,8 +166,9 @@ preferências privadas do aparelho (`avalon_voice`, fora do backup do Android). 
 
 **Como a fala escolhe a voz**
 - Mesma fila por prioridade de antes (CRITICAL passa na frente e corta a fala comum; fala velha é descartada).
-- Fala já baixada → toca na hora. Fala nova → é pedida ao Gemini enquanto espera a vez (e o tempo máximo de espera é curto:
-  900 ms em alerta crítico, 2,2 s em prioridade alta e 3,2 s em fala comum). Passou disso, **aquela fala sai na voz do sistema**.
+- Fala já baixada → toca na hora. Fala nova → só é pedida ao Gemini se houver vaga no ritmo por minuto; o tempo máximo de espera
+  é curto (900 ms em alerta crítico, 2,2 s em prioridade alta e 3,2 s em fala comum). Sem vaga ou passou do tempo, **aquela fala
+  sai na voz do sistema**.
 - Sem internet, sem chave, chave recusada, limite de uso estourado ou erro do servidor: a IA usa a voz do sistema e **descansa**
   da nuvem por um tempo (10 min se a chave foi recusada; cresce até 10 min no limite de uso; 15 a 60 s sem rede) para não
   insistir. Voltou a funcionar, volta sozinha para a voz do Gemini.
@@ -166,7 +180,10 @@ preferências privadas do aparelho (`avalon_voice`, fora do backup do Android). 
 - As falas foram reescritas de forma **menos formal** ("tá", "pra", "a gente", "Segura firme"), em português do Brasil.
 
 **Técnico**: `ai/GeminiTts.kt` (cliente HTTP, Kotlin puro), `ai/MiniJson.kt`, `ai/VoiceCache.kt` (cache em disco, até 120 MB,
-os mais antigos saem primeiro), `ai/CloudVoice.kt`, `ai/PcmPlayer.kt` (AudioTrack), `data/VoiceSettings.kt`, `ui/VoiceScreen.kt`.
+os mais antigos saem primeiro), `ai/RateGate.kt` (fila de vagas por minuto do app inteiro), `ai/PackRunner.kt` (o laço do download,
+Kotlin puro), `ai/PackDownloader.kt` + `ai/PackService.kt` (thread e serviço em primeiro plano), `ai/CloudVoice.kt`,
+`ai/PcmPlayer.kt` (AudioTrack estático; se o aparelho recusar, MediaPlayer com um WAV temporário via `ai/Wav.kt`; se os dois
+falharem, o motivo aparece no TESTAR VOZ), `data/VoiceSettings.kt`, `ui/VoiceScreen.kt`.
 Modelo: `gemini-3.8-flash-tts` pela API *Interactions*; se o servidor responder que não conhece, tenta o formato antigo
 (`generateContent`, `gemini-2.5-flash-preview-tts`) e lembra qual funcionou. O Google Cloud TTS (Neural2-A) **não** foi implementado
 (exige ligar outra API no projeto da chave).
@@ -354,7 +371,8 @@ AvalonCascata/
             ├── model/                   Models.kt (estados, eventos, sistemas), Format.kt
             ├── engine/                  Balance.kt, GameWorld.kt (simulação), RepairSession.kt (minigames)
             ├── ai/                      Narrator.kt (falas, humor, história), BoardAI.kt (fila de prioridade, voz da nuvem + voz do sistema),
-            │                            GeminiTts.kt · MiniJson.kt · VoiceCache.kt (Gemini TTS, Kotlin puro), CloudVoice.kt, PcmPlayer.kt
+            │                            GeminiTts.kt · MiniJson.kt · VoiceCache.kt · RateGate.kt · PackRunner.kt · Wav.kt (Kotlin puro),
+            │                            CloudVoice.kt, PcmPlayer.kt, PackDownloader.kt, PackService.kt (download das falas em 2º plano)
             ├── audio/                   GameAudio.kt (bips e vibração), SynthCore.kt (sintetizador procedural,
             │                            Kotlin puro), AmbientAudio.kt (toca o sintetizador com AudioTrack)
             ├── data/                    GameStore.kt (recorde e partida salva), VoiceSettings.kt (chave e voz, só no aparelho)
@@ -432,6 +450,11 @@ Este projeto foi escrito num ambiente **sem acesso ao Google Maven/Android SDK**
   áudio (WAV, PCM cru, estéreo, curto, ausente), normalização de volume, cache em disco, e cada erro (chave recusada, limite de uso
   com tempo de espera, 404 → formato antigo, 5xx, resposta sem áudio, lentidão, sem rede). As 316 falas fixas foram geradas a partir
   do próprio narrador e conferidas (sem duplicatas, frases do escudo exatas);
+- o download das falas foi simulado com relógio falso (uma fala a cada 21 s, nunca mais de 3 pedidos em qualquer minuto; 429 →
+  espera 30 s ou o que o Google mandar e repete a mesma fala; internet caindo e voltando; limite do dia; chave recusada; cede a vez
+  enquanto joga; cancelar; fala que nunca dá certo é pulada) e a leitura do 429 "por minuto" × "por dia" foi testada contra um
+  servidor falso. O serviço em primeiro plano e a notificação **só compilam aqui** (checagem de tipos): como se comportam no
+  seu Android só dá para saber rodando;
 - XMLs (manifesto, ícone, tema) validados.
 
 **A chamada real ao Gemini NÃO foi testada** (o ambiente não tem a sua chave nem acesso à API): o formato do pedido/resposta

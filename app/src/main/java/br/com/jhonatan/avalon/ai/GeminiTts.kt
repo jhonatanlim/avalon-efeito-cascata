@@ -46,7 +46,7 @@ enum class VoiceStyle(val tag: String, val style: String, val legacyPrefix: Stri
 class PackLine(val text: String, val style: VoiceStyle)
 
 /** Por que uma voz da nuvem falhou (decide quanto tempo esperar antes de tentar de novo). */
-enum class TtsError { NO_KEY, OFFLINE, TIMEOUT, AUTH, QUOTA, SERVER, NOT_FOUND, BAD_REQUEST, BAD_RESPONSE }
+enum class TtsError { NO_KEY, OFFLINE, TIMEOUT, AUTH, QUOTA, QUOTA_DAY, SERVER, NOT_FOUND, BAD_REQUEST, BAD_RESPONSE, THROTTLED }
 
 sealed class TtsResult {
     /** Áudio PCM de 16 bits, mono, com a taxa de amostragem em [rate] (a API entrega 24000 Hz). */
@@ -71,6 +71,9 @@ class GeminiTts(
     /** 0 = formato novo (Interactions), 1 = formato antigo (generateContent). */
     @Volatile var mode: Int = 0
         private set
+
+    /** Volta a usar o formato que já funcionou antes (guardado no aparelho), para não gastar um pedido à toa. */
+    fun useMode(m: Int) { mode = if (m == 1) 1 else 0 }
 
     val modeName: String get() = if (mode == 0) "formato novo" else "formato antigo"
 
@@ -145,11 +148,19 @@ class GeminiTts(
             r.code == 401 || r.code == 403 -> TtsResult.Fail(TtsError.AUTH, "Chave recusada pelo Google: $msg")
             r.code == 400 && (lower.contains("api key") || lower.contains("api_key")) ->
                 TtsResult.Fail(TtsError.AUTH, "Chave inválida: $msg")
+            r.code == 429 && isDailyQuota(r.body, retry) ->
+                TtsResult.Fail(TtsError.QUOTA_DAY, "Limite diário do Google atingido: $msg", retry)
             r.code == 429 -> TtsResult.Fail(TtsError.QUOTA, "Limite de uso do Google atingido: $msg", retry)
             r.code == 404 -> TtsResult.Fail(TtsError.NOT_FOUND, "Não encontrado: $msg")
             r.code in 400..499 -> TtsResult.Fail(TtsError.BAD_REQUEST, "Pedido recusado (${r.code}): $msg")
             else -> TtsResult.Fail(TtsError.SERVER, "Erro no servidor do Google (${r.code}): $msg")
         }
+    }
+
+    /** O 429 do Google diz qual cota estourou (…PerMinute… ou …PerDay…); esperar mais de 10 min também indica cota do dia. */
+    private fun isDailyQuota(body: String, retryMs: Long): Boolean {
+        val b = body.lowercase()
+        return (b.contains("perday") && !b.contains("perminute")) || retryMs > 10 * 60_000L
     }
 
     private fun errorMessage(body: String): String? {

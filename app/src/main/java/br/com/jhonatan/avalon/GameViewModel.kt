@@ -14,7 +14,10 @@ import br.com.jhonatan.avalon.ai.Line
 import br.com.jhonatan.avalon.ai.Mood
 import br.com.jhonatan.avalon.ai.GeminiTts
 import br.com.jhonatan.avalon.ai.Narrator
+import br.com.jhonatan.avalon.ai.PackControl
+import br.com.jhonatan.avalon.ai.PackDownloader
 import br.com.jhonatan.avalon.ai.PackLine
+import br.com.jhonatan.avalon.ai.PackText
 import br.com.jhonatan.avalon.ai.Priority
 import br.com.jhonatan.avalon.audio.AmbientAudio
 import br.com.jhonatan.avalon.audio.GameAudio
@@ -140,14 +143,36 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var voiceStatus by mutableStateOf("")
         private set
+    /** O download das falas está rodando (ou acabou de ser pedido). */
     var packRunning by mutableStateOf(false)
         private set
-    var packDone by mutableIntStateOf(0)
+    /** Falas prontas / total da meta atual (essenciais ou todas). */
+    var packReady by mutableIntStateOf(0)
         private set
     var packTotal by mutableIntStateOf(0)
         private set
-    var packReady by mutableIntStateOf(0)
+    /** Prontas só entre as essenciais e entre todas (para os botões). */
+    var readyEssential by mutableIntStateOf(0)
         private set
+    var readyAll by mutableIntStateOf(0)
+        private set
+    /** O que o download faz agora, quanto falta, e como o último terminou. */
+    var packStatus by mutableStateOf("")
+        private set
+    var packEta by mutableStateOf("")
+        private set
+    var packNote by mutableStateOf("")
+        private set
+    var packNoteOk by mutableStateOf(true)
+        private set
+    /** Pedidos por minuto que a chave aceita (ritmo do download). */
+    var voiceRpm by mutableIntStateOf(3)
+        private set
+    /** Segundos entre uma fala e outra no download. */
+    var packIntervalSec by mutableIntStateOf(21)
+        private set
+    private var packStartingUntil = 0L
+    private var packWasRunning = false
 
     /** Todas as falas fixas que dá para baixar, e só as essenciais (escudo, alertas, eventos e chuvas). */
     val packAll: List<PackLine> by lazy { Narrator.packLines() }
@@ -183,9 +208,29 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         voiceKeyMasked = if (set.hasKey) set.maskedKey() else ""
         voiceName = set.voice
         voiceCloudOn = set.enabled
-        packRunning = c.packRunning
+        voiceRpm = set.rpm
+        packIntervalSec = (set.intervalMs / 1000L).toInt()
         voiceStatus = if (set.hasKey && set.enabled) c.status else ""
-        if (count) packReady = packAll.count { c.hasCached(it.text, it.style) }
+        val running = PackDownloader.running
+        if (running) packStartingUntil = 0L
+        packRunning = running || SystemClock.uptimeMillis() < packStartingUntil
+        packStatus = if (running) PackText.phase(PackDownloader.state) else if (packRunning) "Começando…" else ""
+        if (count || packRunning) {
+            val flags = packAll.map { c.hasCached(it.text, it.style) }
+            readyAll = flags.count { it }
+            readyEssential = flags.take(packEssential.size).count { it }
+        }
+        val essentialGoal = set.packGoal == 1
+        packTotal = if (essentialGoal) packEssential.size else packAll.size
+        packReady = if (essentialGoal) readyEssential else readyAll
+        packEta = PackText.eta(packTotal - packReady, set.intervalMs)
+        if (running) {
+            packNote = ""
+        } else if (PackDownloader.lastMessage.isNotBlank()) {
+            packNote = PackDownloader.lastMessage
+            packNoteOk = PackDownloader.lastOk
+        }
+        packWasRunning = running
     }
 
     private fun voiceNote(text: String, ok: Boolean) {
@@ -211,7 +256,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
 
     fun removeVoiceKey() {
         ai.silence()
-        ai.cloud.cancelPack()
+        PackControl.stop(getApplication())
         ai.cloud.settings.clearKey()
         ai.cloud.resetCooldown()
         voiceNote("Chave apagada deste celular. A IA volta para a voz do sistema.", true)
@@ -243,36 +288,63 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Começa a baixar as falas. Um toque só: o app pede uma fala a cada ~21 s (o limite grátis do Google), espera e tenta
+     * de novo sozinho quando o Google pedir calma, continua com a tela apagada (notificação) e retoma na próxima vez
+     * que o app abrir, até terminar.
+     */
     fun downloadPack(essentialOnly: Boolean) {
         val c = ai.cloud
-        if (c.packRunning) return
+        if (PackDownloader.running) return
         if (!c.settings.hasKey) {
             voiceNote("Cole a chave da API primeiro.", false)
             return
         }
         c.resetCooldown()
-        val lines = if (essentialOnly) packEssential else packAll
-        packDone = 0
-        packTotal = lines.size
-        packRunning = true
-        voiceNote("Baixando ${lines.size} falas, uma por vez. Pode sair desta tela: continua em segundo plano.", true)
-        c.downloadPack(
-            lines,
-            onProgress = { done, total ->
-                packDone = done
-                packTotal = total
-            },
-            onFinish = { msg ->
-                packRunning = false
-                voiceNote(msg, !msg.startsWith("Parou"))
-                refreshVoice(count = true)
-            }
+        val goal = if (essentialOnly) 1 else 2
+        c.settings.packGoal = goal
+        c.settings.packResumeAt = 0L
+        packStartingUntil = SystemClock.uptimeMillis() + 4_000L
+        packNote = ""
+        PackControl.start(getApplication(), goal)
+        voiceNote(
+            "Download começou: uma fala a cada ${c.settings.intervalMs / 1000L} s. Pode sair desta tela ou apagar a tela " +
+                "do celular: continua sozinho até terminar.",
+            true
         )
+        refreshVoice(count = true)
     }
 
     fun cancelPack() {
-        ai.cloud.cancelPack()
-        voiceNote("Cancelando…", true)
+        PackControl.stop(getApplication())
+        voiceNote("Download parado. O que já baixou fica guardado.", true)
+        packStartingUntil = 0L
+        refreshVoice(count = false)
+    }
+
+    /** Troca o ritmo do download: 3 por minuto (grátis) → 10 → 30 (planos pagos). */
+    fun cycleRpm() {
+        val s = ai.cloud.settings
+        s.rpm = when (s.rpm) { 3 -> 10; 10 -> 30; else -> 3 }
+        voiceNote(
+            if (s.rpm == 3) "Ritmo de 3 por minuto (plano grátis do Google)."
+            else "Ritmo de ${s.rpm} por minuto. Só use se a sua chave tem plano pago; no grátis o Google recusa.",
+            true
+        )
+        refreshVoice(count = false)
+    }
+
+    /** Ao abrir o app: se um download ficou pela metade (app fechado, sem internet, limite do dia), continua sozinho. */
+    private fun resumePackIfNeeded() {
+        val s = ai.cloud.settings
+        if (s.packGoal == 0 || !s.hasKey || !s.enabled || PackDownloader.running) return
+        if (System.currentTimeMillis() < s.packResumeAt) return
+        val lines = if (s.packGoal == 1) packEssential else packAll
+        if (lines.all { ai.cloud.hasCached(it.text, it.style) }) {
+            s.packGoal = 0
+            return
+        }
+        PackControl.start(getApplication(), s.packGoal)
     }
 
     fun clearVoiceCache() {
@@ -293,6 +365,10 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     private val choreographer: Choreographer = Choreographer.getInstance()
 
     init {
+        viewModelScope.launch {
+            delay(2_500L)
+            resumePackIfNeeded()
+        }
         bestScore = store.bestScore
         bestTime = store.bestTime
         muted = store.muted
@@ -321,6 +397,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onAppPause() {
         if (phase == Phase.JOGANDO) phase = Phase.PAUSADO
+        PackDownloader.gameActive = false
         syncAmbient()
         ai.silence()
         saveNow()
@@ -352,6 +429,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun tick(dt: Float) {
         val simRunning = phase == Phase.JOGANDO && repair == null && !shopOpen
+        PackDownloader.gameActive = phase == Phase.JOGANDO // o download das falas cede a vez enquanto se joga
         if (!simRunning) shakeFloor = 0f
         shake = when (phase) {
             Phase.EXPLODINDO -> (1f - world.boom).coerceIn(0f, 1f) * 0.9f
@@ -910,6 +988,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         loop?.cancel()
         updateJob?.cancel()
         voicePoll?.cancel()
+        PackDownloader.gameActive = false
         ai.shutdown()
         ambient.release()
         audio.release()

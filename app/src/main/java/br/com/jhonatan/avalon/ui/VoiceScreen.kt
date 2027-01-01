@@ -1,7 +1,12 @@
 package br.com.jhonatan.avalon.ui
 
+import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -51,6 +56,22 @@ fun VoiceScreen(vm: GameViewModel) {
     val cloudActive = vm.voiceHasKey && vm.voiceCloudOn
     val busy = vm.voiceBusy
     val packing = vm.packRunning
+
+    // Android 13+: pede licença para mostrar a notificação de progresso; o download começa de qualquer jeito
+    var pendingEssential by remember { mutableStateOf(true) }
+    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
+        vm.downloadPack(pendingEssential)
+    }
+    fun startDownload(essentialOnly: Boolean) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingEssential = essentialOnly
+            askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            vm.downloadPack(essentialOnly)
+        }
+    }
 
     Scrim {
         Mono("VOZ DA IA", Pal.Cyan, 24, bold = true, spacing = 6f, align = TextAlign.Center)
@@ -155,31 +176,47 @@ fun VoiceScreen(vm: GameViewModel) {
         Spacer(modifier = Modifier.height(4.dp))
         Mono("FALAS NO CELULAR", Pal.Cyan, 11, Modifier.fillMaxWidth(), bold = true, spacing = 3f)
         Mono(
-            "${vm.packReady} de ${vm.packAll.size} falas prontas (voz ${vm.voiceName}). " +
-                "Falas baixadas tocam na hora. As que faltam são pedidas durante o jogo; " +
-                "se a rede demorar, só aquela fala sai na voz do sistema.",
+            "${vm.readyAll} de ${vm.packAll.size} falas prontas (voz ${vm.voiceName}). " +
+                "Falas baixadas tocam na hora. Toque uma vez em BAIXAR: o app pede uma fala a cada ${vm.packIntervalSec} s " +
+                "(limite grátis do Google), espera e tenta de novo sozinho, e continua com a tela apagada, " +
+                "até terminar. Se o app fechar no meio, ele retoma quando você abrir de novo.",
             Pal.Muted, 12
         )
         if (packing) {
             val total = vm.packTotal.coerceAtLeast(1)
-            val frac = (vm.packDone.toFloat() / total).coerceIn(0f, 1f)
-            Mono("Baixando… ${vm.packDone} de ${vm.packTotal}", Pal.Cyan, 12, Modifier.fillMaxWidth(), bold = true)
+            val frac = (vm.packReady.toFloat() / total).coerceIn(0f, 1f)
+            Mono(
+                "Baixando: ${vm.packReady} de ${vm.packTotal} · faltam ${vm.packEta}",
+                Pal.Cyan, 12, Modifier.fillMaxWidth(), bold = true
+            )
             Box(modifier = Modifier.fillMaxWidth().height(6.dp).background(Color(0x33FFFFFF))) {
                 Box(modifier = Modifier.fillMaxWidth(frac).height(6.dp).background(Pal.Cyan))
             }
-            GameButton("CANCELAR", Pal.Red, Modifier.fillMaxWidth()) { vm.cancelPack() }
+            if (vm.packStatus.isNotBlank()) Mono(vm.packStatus, Pal.Muted, 12, Modifier.fillMaxWidth())
+            GameButton("PARAR DOWNLOAD", Pal.Red, Modifier.fillMaxWidth()) { vm.cancelPack() }
         } else {
+            val essentialMissing = vm.packEssential.size - vm.readyEssential
+            val allMissing = vm.packAll.size - vm.readyAll
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GameButton(
-                    "ESSENCIAIS (${vm.packEssential.size})", Pal.Cyan, Modifier.weight(1f),
-                    enabled = vm.voiceHasKey && !busy
-                ) { vm.downloadPack(true) }
+                    if (essentialMissing > 0) "ESSENCIAIS (faltam $essentialMissing)" else "ESSENCIAIS ✓",
+                    Pal.Cyan, Modifier.weight(1f),
+                    enabled = vm.voiceHasKey && !busy && essentialMissing > 0
+                ) { startDownload(true) }
                 GameButton(
-                    "TODAS (${vm.packAll.size})", Pal.Cyan, Modifier.weight(1f),
-                    enabled = vm.voiceHasKey && !busy
-                ) { vm.downloadPack(false) }
+                    if (allMissing > 0) "TODAS (faltam $allMissing)" else "TODAS ✓",
+                    Pal.Cyan, Modifier.weight(1f),
+                    enabled = vm.voiceHasKey && !busy && allMissing > 0
+                ) { startDownload(false) }
             }
-            GameButton("LIMPAR FALAS BAIXADAS", Pal.Muted, Modifier.fillMaxWidth(), enabled = vm.packReady > 0 && !busy) {
+            if (vm.packNote.isNotBlank()) {
+                Mono(vm.packNote, if (vm.packNoteOk) Pal.Green else Pal.Amber, 12, Modifier.fillMaxWidth())
+            }
+            GameButton(
+                "RITMO: ${vm.voiceRpm} POR MINUTO" + if (vm.voiceRpm == 3) " (GRÁTIS)" else "",
+                Pal.Muted, Modifier.fillMaxWidth(), enabled = !busy
+            ) { vm.cycleRpm() }
+            GameButton("LIMPAR FALAS BAIXADAS", Pal.Muted, Modifier.fillMaxWidth(), enabled = vm.readyAll > 0 && !busy) {
                 vm.clearVoiceCache()
             }
         }
